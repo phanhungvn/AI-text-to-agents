@@ -1,0 +1,279 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ------------------------------------------------------------------
+   Design tokens — one CSS-variable system powering light & dark themes.
+   Values are RGB triplets so Tailwind can apply alpha.
+------------------------------------------------------------------- */
+:root {
+  --c-canvas: 247 248 251;
+  --c-panel: 255 255 255;
+  --c-elevated: 250 251 254;
+  --c-line: 226 229 238;
+  --c-ink: 24 26 36;
+  --c-muted: 100 106 126;
+  --c-faint: 146 152 170;
+  --c-accent: 99 102 241;
+  --c-accent-soft: 238 239 253;
+  --c-accent-ink: 67 56 202;
+  --c-success: 22 163 74;
+  --c-warning: 217 119 6;
+  --c-danger: 220 38 38;
+  --c-info: 37 99 235;
+  --c-code: 248 249 252;
+  --c-shadow: 30 35 60;
+  --hl-keyword: 124 58 237;
+  --hl-string: 22 132 74;
+  --hl-number: 191 74 25;
+  --hl-comment: 130 138 155;
+  --hl-fn: 37 99 235;
+  --hl-var: 202 38 38;
+  --hl-attr: 180 83 9;
+}
+
+.dark {
+  --c-canvas: 16 18 27;
+  --c-panel: 24 27 38;
+  --c-elevated: 31 35 48;
+  --c-line: 45 50 66;
+  --c-ink: 232 235 244;
+  --c-muted: 154 161 182;
+  --c-faint: 112 119 140;
+  --c-accent: 132 138 255;
+  --c-accent-soft: 42 44 84;
+  --c-accent-ink: 199 202 255;
+  --c-success: 52 199 123;
+  --c-warning: 240 168 65;
+  --c-danger: 244 100 100;
+  --c-info: 96 165 250;
+  --c-code: 20 23 32;
+  --c-shadow: 0 0 0;
+  --hl-keyword: 190 160 255;
+  --hl-string: 126 217 158;
+  --hl-number: 246 170 120;
+  --hl-comment: 122 130 150;
+  --hl-fn: 130 180 255;
+  --hl-var: 246 130 130;
+  --hl-attr: 240 190 120;
+}
+
+@layer base {
+  * {
+    border-color: rgb(var(--c-line));
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-canvas text-ink font-sans text-base antialiased;
+  }
+
+  ::selection {
+    background: rgb(var(--c-accent) / 0.22);
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-accent/70 ring-offset-2 ring-offset-canvas;
+  }
+
+  /* Thin, theme-aware scrollbars for tool output panes. */
+  .scroll-slim {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--c-line)) transparent;
+  }
+  .scroll-slim::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .scroll-slim::-webkit-scrollbar-thumb {
+    background: rgb(var(--c-line));
+    border-radius: 9999px;
+  }
+  .scroll-slim::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-line bg-panel shadow-card;
+  }
+
+  .panel-title {
+    @apply text-xs font-semibold uppercase tracking-[0.14em] text-faint;
+  }
+
+  .skeleton {
+    @apply relative overflow-hidden rounded-xl bg-elevated;
+  }
+  .skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgb(var(--c-ink) / 0.05),
+      transparent
+    );
+    animation: shimmer 1.4s infinite;
+  }
+
+  .skip-link {
+    @apply sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white;
+  }
+
+  .spinner {
+    @apply inline-block h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent;
+  }
+
+  .field-label {
+    @apply mb-1.5 block text-xs font-semibold uppercase tracking-[0.1em] text-faint;
+  }
+}
+
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/* ---------------------------------------------------------------
+   Markdown output
+---------------------------------------------------------------- */
+.prose-studio {
+  @apply text-[0.9375rem] leading-relaxed break-words;
+}
+.prose-studio > * + * {
+  @apply mt-3;
+}
+.prose-studio h1,
+.prose-studio h2,
+.prose-studio h3,
+.prose-studio h4 {
+  @apply font-semibold text-ink;
+}
+.prose-studio h1 {
+  @apply text-xl;
+}
+.prose-studio h2 {
+  @apply text-lg;
+}
+.prose-studio h3 {
+  @apply text-base;
+}
+.prose-studio a {
+  @apply text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent;
+}
+.prose-studio ul {
+  @apply list-disc space-y-1 pl-5;
+}
+.prose-studio ol {
+  @apply list-decimal space-y-1 pl-5;
+}
+.prose-studio blockquote {
+  @apply border-l-2 border-accent/40 pl-3 text-muted;
+}
+.prose-studio code:not(pre code) {
+  @apply rounded-md bg-code px-1.5 py-0.5 font-mono text-[0.8125rem] text-accent-ink;
+}
+.prose-studio table {
+  @apply w-full border-collapse text-sm;
+}
+.prose-studio th,
+.prose-studio td {
+  @apply border border-line px-2.5 py-1.5 text-left align-top;
+}
+.prose-studio th {
+  @apply bg-elevated font-semibold;
+}
+.prose-studio hr {
+  @apply border-line;
+}
+.prose-studio pre {
+  @apply m-0;
+}
+
+/* Code blocks (monospace, scrollable) */
+.code-block {
+  @apply overflow-hidden rounded-xl border border-line bg-code;
+}
+.code-block-head {
+  @apply flex items-center justify-between gap-3 border-b border-line px-3 py-1.5;
+}
+
+/* highlight.js token colours, driven by the same theme variables. */
+.hljs {
+  color: rgb(var(--c-ink));
+  background: transparent;
+}
+.hljs-comment,
+.hljs-quote {
+  color: rgb(var(--hl-comment));
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-doctag,
+.hljs-formula {
+  color: rgb(var(--hl-keyword));
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-attribute,
+.hljs-meta .hljs-string {
+  color: rgb(var(--hl-string));
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link {
+  color: rgb(var(--hl-number));
+}
+.hljs-title,
+.hljs-section,
+.hljs-title.function_ {
+  color: rgb(var(--hl-fn));
+}
+.hljs-variable,
+.hljs-template-variable,
+.hljs-deletion,
+.hljs-name,
+.hljs-selector-class,
+.hljs-selector-id,
+.hljs-type,
+.hljs-class {
+  color: rgb(var(--hl-var));
+}
+.hljs-attr,
+.hljs-attribute .hljs-attr,
+.hljs-built_in,
+.hljs-params {
+  color: rgb(var(--hl-attr));
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}
