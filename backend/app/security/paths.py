@@ -71,13 +71,19 @@ def normalize(raw: object, *, require_known_root: bool = True) -> WorkspacePath:
     if not parts:
         raise PathError("Đường dẫn không trỏ tới mục nào.")
 
+    if require_known_root and parts[0] not in WORKSPACE_SUBDIRS:
+        if len(parts) > 1:
+            raise PathError(
+                "Đường dẫn phải nằm trong một trong: " + ", ".join(WORKSPACE_SUBDIRS) + "."
+            )
+        # A bare file name ("Báo cáo.docx") is the shape a model reaches for first, and
+        # every tool writes into the workspace anyway. Default it to outputs/ rather than
+        # denying: the path stays validated and inside the workspace.
+        parts.insert(0, "outputs")
+
     normalized = posixpath.normpath("/".join(parts))
     if normalized.startswith("..") or normalized == ".":
         raise PathError("Không cho phép traversal ra ngoài workspace.")
-    if require_known_root and parts[0] not in WORKSPACE_SUBDIRS:
-        raise PathError(
-            "Đường dẫn phải nằm trong một trong: " + ", ".join(WORKSPACE_SUBDIRS) + "."
-        )
     return WorkspacePath(rel=normalized)
 
 

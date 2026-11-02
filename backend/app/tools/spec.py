@@ -31,9 +31,12 @@ class FilenameOnly(BaseModel):
     @field_validator("filename")
     @classmethod
     def _safe_name(cls, v: str) -> str:
-        if "/" in v or "\\" in v or ".." in v or "\x00" in v:
-            raise ValueError("filename must be a bare file name")
-        return v
+        # Accept both shapes a model produces — "Báo cáo.docx" and "outputs/Báo cáo.docx" —
+        # and keep the validated base name.
+        try:
+            return normalize(v).name
+        except PathError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 class PathArg(BaseModel):
