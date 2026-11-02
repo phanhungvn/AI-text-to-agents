@@ -1,0 +1,12 @@
+# Bí mật và tệp dựng sẵn cục bộ: không bao giờ đi vào build context.
+.env
+.env.*
+credentials/
+
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+.next/
+.git/
+*.log

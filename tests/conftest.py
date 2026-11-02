@@ -8,6 +8,7 @@ Unit tests import the application directly. Integration tests need:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import time
@@ -17,6 +18,9 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.config import settings
 from app.sandbox.client import SandboxClient, SandboxError
@@ -197,7 +201,32 @@ async def fresh_admin() -> Studio:
 
 
 @pytest.fixture
-async def make_user(admin: Studio):
+def direct_db():
+    """An async-session factory for the few things the API cannot do.
+
+    Deliberately a fresh engine per test: the app's global engine pools asyncpg
+    connections bound to the loop that opened them, and pytest-asyncio runs every
+    test on its own loop. `NullPool` never keeps one alive past the `with` block.
+    """
+    @contextlib.asynccontextmanager
+    async def connect():
+        engine = create_async_engine(settings.database_url, poolclass=NullPool)
+        try:
+            async with AsyncSession(engine) as session:
+                try:
+                    yield session
+                    await session.commit()
+                except Exception:
+                    await session.rollback()
+                    raise
+        finally:
+            await engine.dispose()
+
+    return connect
+
+
+@pytest.fixture
+async def make_user(admin: Studio, direct_db):
     """Create throwaway accounts through the admin API (no public signup exists)."""
     created: list[Studio] = []
 
@@ -222,16 +251,13 @@ async def make_user(admin: Studio):
         for studio in created:
             await studio.close()
         # Throwaway accounts would otherwise pile up in the production database after
-        # every run; their sessions and messages go with them by FK cascade.
-        from app.db import SessionLocal
+        # every run. A Core delete, not an ORM instance delete: the ORM only sees the
+        # relationship and tries to null out owner_id, while the database FK already
+        # cascades to sessions, messages and tool runs.
         from app.models import User
 
-        async with SessionLocal() as db:
-            for studio in created:
-                row = await db.get(User, studio.id)
-                if row is not None:
-                    await db.delete(row)
-            await db.commit()
+        async with direct_db() as db:
+            await db.execute(delete(User).where(User.id.in_([s.id for s in created])))
 
 
 @pytest.fixture

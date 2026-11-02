@@ -20,8 +20,8 @@ async def health(request: Request) -> dict[str, Any]:
     try:
         async with engine.connect() as conn:
             await conn.execute(select(func.count(User.id)))
-            stored = await conn.scalar(select(AiConfig).where(AiConfig.id == 1))
-            ai_key_in_db = bool(stored and stored.api_key)
+            stored_key = await conn.scalar(select(AiConfig.api_key).where(AiConfig.id == 1))
+            ai_key_in_db = bool(stored_key)
     except Exception:  # noqa: BLE001
         database = "error"
 

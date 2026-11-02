@@ -153,9 +153,9 @@ async def overview(admin: Admin, db: DB, sandbox: Annotated[SandboxClient, Depen
 @router.get("/users")
 async def users(admin: Admin, db: DB) -> dict[str, Any]:
     rows = list(await db.scalars(select(User).order_by(User.created_at.desc()).limit(500)))
-    counts = dict(await db.execute(
+    counts = dict((await db.execute(
         select(ChatSession.owner_id, func.count(ChatSession.id)).group_by(ChatSession.owner_id)
-    ))
+    )).all())
     return {"users": [{"id": u.id, "email": u.email, "name": u.name, "role": u.role,
                        "is_active": u.is_active, "quota": u.quota,
                        "sessions": counts.get(u.id, 0),

@@ -16,6 +16,7 @@ import pytest
 from helpers import BASE_URL, call_tool, code_probe, make_dsn, require_ai
 
 from app.config import settings
+from app.models import AiConfig
 
 PUBLIC_URL = os.environ.get("TEST_PUBLIC_URL", "http://web:3000")
 
@@ -268,6 +269,27 @@ async def test_admin_overview_hides_secrets(admin):
 
 
 @pytest.mark.asyncio
+async def test_admin_dashboard_tabs_all_have_data(admin):
+    """Tab nào cũng phải trả được danh sách: kết quả là 500 hiện ra như một trang trắng."""
+    users = await admin.client.get(f"{BASE_URL}/api/admin/users", headers=admin.headers())
+    assert users.status_code == 200, users.text[:300]
+    rows = users.json()["users"]
+    assert rows, users.text[:300]
+    assert all({"id", "email", "role", "sessions"} <= set(row) for row in rows), rows[0]
+    assert all(isinstance(row["sessions"], int) for row in rows), rows[0]
+
+    sessions = await admin.client.get(f"{BASE_URL}/api/admin/sessions", headers=admin.headers())
+    assert sessions.status_code == 200, sessions.text[:300]
+
+    limits = await admin.client.get(f"{BASE_URL}/api/admin/limits", headers=admin.headers())
+    assert limits.status_code == 200, limits.text[:300]
+    assert "memory_mb" in limits.json()["limits"], limits.json()
+
+    audit = await admin.client.get(f"{BASE_URL}/api/admin/audit?limit=5", headers=admin.headers())
+    assert audit.status_code == 200, audit.text[:300]
+
+
+@pytest.mark.asyncio
 async def test_frontend_is_served_and_proxies_the_api():
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
         page = await client.get(PUBLIC_URL)
@@ -326,37 +348,16 @@ async def test_ai_connectivity_end_to_end(admin):
         await admin.delete_session(session["id"])
 
 
-async def _snapshot_ai_row() -> tuple[dict[str, object], str, object]:
-    from app.db import SessionLocal
-    from app.models import AiConfig
-
-    async with SessionLocal() as session:
-        row = await session.get(AiConfig, 1)
-        if row is None:
-            return {}, "", None
-        return dict(row.values or {}), row.api_key or "", row.updated_at
-
-
-async def _restore_ai_row(snapshot: tuple[dict[str, object], str, object]) -> None:
-    from app.db import SessionLocal
-    from app.models import AiConfig, utcnow
-
-    values, api_key, updated_at = snapshot
-    async with SessionLocal() as session:
-        row = await session.get(AiConfig, 1)
-        if row is None:
-            row = AiConfig(id=1)
-            session.add(row)
-        row.values = values
-        row.api_key = api_key
-        row.updated_at = updated_at if updated_at is not None else utcnow()
-        await session.commit()
-
-
 @pytest.mark.asyncio
-async def test_admin_ai_config_is_masked_and_admin_only(admin, make_user):
+async def test_admin_ai_config_is_masked_and_admin_only(admin, make_user, direct_db):
     """The dashboard can retune the AI provider, but the key never travels back."""
-    snapshot = await _snapshot_ai_row()
+    # Snapshot the stored row through the database, not through GET: the endpoint shows
+    # the *effective* config, and writing that back would freeze every field as an
+    # override, silencing the .env defaults the row was meant to fall back to.
+    async with direct_db() as session:
+        stored = await session.get(AiConfig, 1)
+        snapshot = (dict(stored.values or {}), stored.api_key or "") if stored else ({}, "")
+
     response = await admin.client.get(f"{BASE_URL}/api/admin/ai", headers=admin.headers())
     assert response.status_code == 200, response.text
     ai = response.json()["ai"]
@@ -389,9 +390,15 @@ async def test_admin_ai_config_is_masked_and_admin_only(admin, make_user):
         assert isinstance(probe.json()["ok"], bool), probe.text
         assert "api_key" not in probe.text
     finally:
-        # Khôi phục nguyên bản ghi qua ORM chứ không qua PUT: PUT luôn ghi cả năm trường
-        # thành lớp ghi đè, còn hàng loạt cấu hình môi trường thì bản ghi phải trống.
-        await _restore_ai_row(snapshot)
+        # Khôi phục đúng bản ghi gốc, không khôi phục qua PUT: PUT ghi cả năm trường
+        # thành lớp ghi đè, và từ đó cấu hình môi trường không còn là mặc định nữa.
+        async with direct_db() as session:
+            row = await session.get(AiConfig, 1)
+            if row is None:
+                row = AiConfig(id=1)
+                session.add(row)
+            row.values = dict(snapshot[0])
+            row.api_key = snapshot[1]
 
     after = await admin.client.get(f"{BASE_URL}/api/admin/ai", headers=admin.headers())
     assert after.status_code == 200, after.text
