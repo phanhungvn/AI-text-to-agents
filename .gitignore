@@ -1,0 +1,32 @@
+# Bí mật vận hành — không bao giờ commit.
+.env
+.env.*
+!.env.example
+credentials/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+npm-debug.log*
+
+# Hệ điều hành & công cụ biên tập
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Artefact chạy thử
+*.log
+tmp/
+dist/
