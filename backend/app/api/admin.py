@@ -7,6 +7,7 @@ itself, never the host's journal or another project's container output.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from datetime import timedelta
@@ -397,11 +398,19 @@ async def test_ai(request: Request, admin: Admin, db: DB,
     if not values["ai_base_url"] or not values["ai_api_key"]:
         return {"ok": False, "message": "Chưa cấu hình đường dẫn AI hoặc API key."}
     values["ai_max_tokens"] = 16
+    values["ai_timeout"] = ai_config.PROBE_DEADLINE_S
     provider = AIProvider(client, values)
     started = time.monotonic()
     try:
-        completion = await provider.complete([{"role": "user",
-                                               "content": "Trả lời đúng một từ: OK"}])
+        completion = await asyncio.wait_for(
+            provider.complete([{"role": "user", "content": "Trả lời đúng một từ: OK"}]),
+            timeout=ai_config.PROBE_DEADLINE_S,
+        )
+    except asyncio.TimeoutError:
+        await audit.record(db, "admin_ai_tested", user_id=admin.id, ip=audit.client_ip(request),
+                           detail={"ok": False, "model": values["ai_model"],
+                                   "error": f"Hết thời gian chờ {int(ai_config.PROBE_DEADLINE_S)}s"})
+        return {"ok": False, "message": ai_config.PROBE_TIMEOUT_MESSAGE}
     except AIError as exc:
         await audit.record(db, "admin_ai_tested", user_id=admin.id, ip=audit.client_ip(request),
                            detail={"ok": False, "model": values["ai_model"],

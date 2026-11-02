@@ -7,6 +7,7 @@ can only set limits the platform already knows how to enforce.
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Annotated, Any
 
@@ -373,11 +374,20 @@ async def _probe(db: DB, admin: User, client: httpx.AsyncClient, values: dict[st
                  request: Request) -> dict[str, Any]:
     values = dict(values)
     values["ai_max_tokens"] = 16
+    values["ai_timeout"] = ai_config.PROBE_DEADLINE_S
     provider = AIProvider(client, values)
     started = time.monotonic()
     try:
-        completion = await provider.complete([{"role": "user",
-                                               "content": "Trả lời đúng một từ: OK"}])
+        completion = await asyncio.wait_for(
+            provider.complete([{"role": "user", "content": "Trả lời đúng một từ: OK"}]),
+            timeout=ai_config.PROBE_DEADLINE_S,
+        )
+    except asyncio.TimeoutError:
+        await audit.record(db, "admin_model_tested", user_id=admin.id,
+                           ip=audit.client_ip(request),
+                           detail={"ok": False, "model": values["ai_model"],
+                                   "error": f"Hết thời gian chờ {int(ai_config.PROBE_DEADLINE_S)}s"})
+        return {"ok": False, "message": ai_config.PROBE_TIMEOUT_MESSAGE}
     except AIError as exc:
         await audit.record(db, "admin_model_tested", user_id=admin.id,
                            ip=audit.client_ip(request),

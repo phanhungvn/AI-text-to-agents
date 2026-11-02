@@ -21,6 +21,15 @@ AI_KEYS = ("ai_base_url", "ai_model", "ai_max_tokens", "ai_temperature", "ai_jso
 # cloud metadata endpoint. The local gateway host is intentional; metadata is not.
 BLOCKED_HOSTS = {"169.254.169.254", "metadata.google.internal", "metadata"}
 
+# "Test connection" runs in front of a person waiting, so it gets its own wall-clock
+# budget instead of AI_TIMEOUT — a provider call retries three times, and 3 × 120 s would
+# hold an admin request (and its database connection) open for six minutes.
+PROBE_DEADLINE_S = 25.0
+PROBE_TIMEOUT_MESSAGE = (
+    f"Model không trả lời trong {int(PROBE_DEADLINE_S)} giây. Kiểm tra lại AI_BASE_URL, "
+    "AI_MODEL và khoá API — tên model không tồn tại thường bị cổng gateway giữ mở."
+)
+
 
 class ConfigError(ValueError):
     pass
