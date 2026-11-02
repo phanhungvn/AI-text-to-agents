@@ -30,3 +30,7 @@ Thumbs.db
 *.log
 tmp/
 dist/
+
+# Dữ liệu sinh ra khi chạy thử (template DWD, profile LibreOffice)
+backend/data/
+backend/.docxd/

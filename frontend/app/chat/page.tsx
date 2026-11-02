@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { AppHeader } from "@/components/AppHeader";
 import { RequireAuth } from "@/components/AuthGuard";
 import { IconPlus, IconSpark } from "@/components/Icons";
+import { AnnouncementBanner, SiteFooter } from "@/components/SiteChrome";
 import { SessionRow } from "@/components/workspace/SessionRow";
 import { Button } from "@/components/ui/Button";
 import { ErrorState, EmptyState } from "@/components/ui/EmptyState";
@@ -108,9 +109,13 @@ function Sessions() {
 export default function ChatIndexPage() {
   return (
     <RequireAuth>
-      <div className="min-h-dvh bg-canvas">
+      <AnnouncementBanner />
+      <div className="flex min-h-dvh flex-col bg-canvas">
         <AppHeader active="chat" />
-        <Sessions />
+        <div className="flex-1">
+          <Sessions />
+        </div>
+        <SiteFooter />
       </div>
     </RequireAuth>
   );

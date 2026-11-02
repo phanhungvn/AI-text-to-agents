@@ -38,6 +38,15 @@ trường". `AI_API_KEY` lưu trong DB ở dạng thường (chưa mã hoá vì 
 mã hoá) — nó không bao giờ được API trả về, nhưng **sẽ xuất hiện trong `pg_dump`**, nên
 file backup DB coi như chứa khoá.
 
+Giới hạn cũng có nhiều tầng giống vậy (chi tiết trong README §4): mặc định `.env`
+(`MEMORY_MB`, `MAX_SESSIONS`, `MESSAGES_PER_HOUR`, `MONTHLY_TOKENS`…) → gói sử dụng →
+một dòng `limits` trong PostgreSQL mà admin sửa ở **Dashboard › Cấu hình đoạn chat** →
+quota riêng của từng người dùng. Vì thế sau khi đổi mã nguồn mà khách vẫn nhận số cũ,
+nguyên nhân thường là dòng `limits` đã lưu, không phải `.env`; xem `/api/admin/limits` để
+biết giá trị nào đang ghi đè. Biến `MESSAGE_RATE_LIMIT` cũ đã bị xoá khỏi cấu hình: cửa sổ
+chặn tin nhắn/giờ dùng `MESSAGES_PER_HOUR`, còn `LOGIN_RATE_LIMIT` vẫn chặn đăng nhập
+(10 lần/5 phút theo email + IP).
+
 ## Cấu trúc
 
 | Service | Vai trò | Cổng |

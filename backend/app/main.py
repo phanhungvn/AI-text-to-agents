@@ -19,7 +19,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
-from app.api import admin, auth, chat, files, health, sessions
+from app import billing, logs as app_logs, quota
+from app.api import admin, admin_catalog, auth, chat, files, health, sessions
 from app.config import settings
 from app.db import engine
 from app.models import Limits, User, utcnow
@@ -50,6 +51,8 @@ async def lifespan(app: FastAPI):
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
     app.state.redis = aioredis.from_url(settings.redis_url, decode_responses=True)
+    app_logs.install("backend", level=logging.DEBUG if settings.env == "development"
+                     else logging.INFO)
     app.state.http = httpx.AsyncClient(timeout=settings.ai_timeout, follow_redirects=False,
                                       limits=httpx.Limits(max_connections=50))
     app.state.sandbox = SandboxClient(settings.sandbox_manager_url, settings.sandbox_manager_token,
@@ -61,31 +64,26 @@ async def lifespan(app: FastAPI):
              settings.sandbox_runtime, settings.ai_model or "(trống)",
              "đã cấu hình" if settings.ai_base_url and settings.ai_api_key else "CHƯA cấu hình")
     monitor = asyncio.create_task(_isolation_monitor(app))
+    log_pump = asyncio.create_task(app_logs.pump(app.state.redis))
     try:
         yield
     finally:
         monitor.cancel()
+        log_pump.cancel()
         await app.state.http.aclose()
         await app.state.redis.aclose()
         await engine.dispose()
 
 
 async def bootstrap(state: Any) -> None:
-    """Idempotent startup: limits row and the admin account from environment values."""
+    """Idempotent startup: limits row, starter packages and the admin account."""
     from app.db import SessionLocal
 
     async with SessionLocal() as db:
         if await db.scalar(select(Limits).where(Limits.id == 1)) is None:
-            db.add(Limits(id=1, values={
-                "memory_mb": settings.memory_mb, "cpu": settings.cpu_limit,
-                "pids": settings.pids_limit, "workspace_mb": settings.workspace_mb,
-                "command_timeout_s": settings.command_timeout_s,
-                "max_agent_steps": settings.max_agent_steps,
-                "max_concurrent_sandboxes": settings.max_concurrent_sandboxes,
-                "max_upload_mb": settings.max_upload_mb,
-                "session_ttl_hours": settings.session_ttl_hours,
-            }))
+            db.add(Limits(id=1, values=quota.defaults()))
             await db.commit()
+        await billing.seed_default_plans(db)
 
         existing = await db.scalar(select(User).where(User.email == settings.admin_email.lower()))
         if existing is None and settings.admin_password:
@@ -188,3 +186,6 @@ app.include_router(chat.router)
 app.include_router(files.session_router)
 app.include_router(files.token_router)
 app.include_router(admin.router)
+app.include_router(admin_catalog.admin_router)
+app.include_router(admin_catalog.public_router)
+app.include_router(admin_catalog.user_router)

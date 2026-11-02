@@ -22,6 +22,7 @@ from app.models import ChatSession, Message, ToolRun, new_id, utcnow
 from app.security import audit
 from app.security.policy import PolicyContext, PolicyEngine, ToolCall
 from app.tools.executor import ToolExecutor, clean_text
+from app import usage
 
 Emit = Callable[[str, dict[str, Any]], Awaitable[None]]
 
@@ -89,7 +90,8 @@ class Orchestrator:
             history, user_text,
         )
         await emit("run_started", {"run_id": run_id, "session_id": session.id,
-                                   "max_steps": self._limits["max_agent_steps"]})
+                                   "max_steps": self._limits["max_agent_steps"],
+                                   "model": self._provider.label})
 
         used_calls: dict[str, str] = {}
         repairs = 0
@@ -99,6 +101,7 @@ class Orchestrator:
         final_text = ""
         artifacts: list[str] = []
         produced: dict[str, dict[str, Any]] = {}
+        tally = {"prompt": 0, "completion": 0, "estimated": False}
 
         async def real_artifacts(claims: list[str]) -> list[dict[str, Any]]:
             """Files this turn can actually stand behind: what tools wrote, plus what the
@@ -116,7 +119,13 @@ class Orchestrator:
                                   "phase": "thinking",
                                   "message": f"Đang suy nghĩ — bước {steps}/"
                                              f"{self._limits['max_agent_steps']}…"})
-            raw = await self._provider.complete(messages)
+            completion = await self._provider.complete(messages)
+            raw = completion.text
+            await usage.record(db, user_id=user_id, session_id=session.id,
+                               completion=completion)
+            tally["prompt"] += completion.prompt_tokens
+            tally["completion"] += completion.completion_tokens
+            tally["estimated"] = tally["estimated"] or completion.estimated
             parsed = parse(raw)
 
             if isinstance(parsed, ParseFailure):
@@ -128,7 +137,9 @@ class Orchestrator:
                     final_text = ("Tôi không thể tiếp tục vì mô hình trả về định dạng không hợp lệ "
                                   f"{MAX_REPAIRS + 1} lần liên tiếp. Hãy gửi lại yêu cầu.")
                     await emit("final", {"message_id": None, "text": final_text,
-                                         "artifacts": [], "steps": steps})
+                                         "artifacts": [], "steps": steps,
+                                         "tokens": tally["prompt"] + tally["completion"],
+                                         "tokens_estimated": tally["estimated"]})
                     return TurnResult("protocol_error", final_text, [], steps)
                 messages.append({"role": "user", "content": REPAIR_INSTRUCTION +
                                  f"\nLỗi vừa gặp: {parsed.reason}"})
@@ -150,7 +161,9 @@ class Orchestrator:
                 artifacts = claims
                 await emit("final", {"message_id": None, "text": final_text,
                                      "artifacts": verified,
-                                     "steps": steps})
+                                     "steps": steps,
+                                     "tokens": tally["prompt"] + tally["completion"],
+                                     "tokens_estimated": tally["estimated"]})
                 return TurnResult("final", final_text,
                                   [v["rel_path"] for v in verified], steps)
 
@@ -240,7 +253,9 @@ class Orchestrator:
         verified = await real_artifacts(artifacts)
         await emit("final", {"message_id": None, "text": final_text,
                              "artifacts": verified,
-                             "steps": steps, "partial": True})
+                             "steps": steps, "partial": True,
+                             "tokens": tally["prompt"] + tally["completion"],
+                             "tokens_estimated": tally["estimated"]})
         return TurnResult("max_steps", final_text, [v["rel_path"] for v in verified], steps)
 
     # ------------------------------------------------------------------ helpers

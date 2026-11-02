@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -20,6 +21,26 @@ class AIError(RuntimeError):
         self.code = code
 
 
+@dataclass
+class Completion:
+    """Answer text plus the token count the provider reported for it.
+
+    Gateways differ: some return `usage`, some return nothing. When it is missing the
+    call is measured by a character estimate and flagged, so the dashboard can show
+    an honest number without presenting an estimate as something that was billed.
+    """
+
+    text: str
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    estimated: bool = False
+    model: str = ""
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
 class AIProvider:
     def __init__(self, client: httpx.AsyncClient, config: dict[str, Any]) -> None:
         self._client = client
@@ -30,12 +51,22 @@ class AIProvider:
         self._max_tokens = int(config["ai_max_tokens"])
         self._temperature = float(config["ai_temperature"])
         self._json_mode = bool(config.get("ai_json_mode"))
+        self._label = str(config.get("ai_label") or config["ai_model"])
 
     @property
     def configured(self) -> bool:
         return bool(self._base and self._key)
 
-    async def complete(self, messages: list[dict[str, str]]) -> str:
+    @property
+    def model(self) -> str:
+        return self._model
+
+    @property
+    def label(self) -> str:
+        """The name an admin gave this model, so the UI never shows a raw id."""
+        return self._label
+
+    async def complete(self, messages: list[dict[str, str]]) -> Completion:
         if not self.configured:
             raise AIError("Chưa cấu hình AI API (thiếu AI_BASE_URL hoặc AI_API_KEY).")
         if not self._base.startswith(("https://", "http://")):
@@ -85,7 +116,7 @@ class AIProvider:
             text = _extract_text(body)
             if text is None:
                 raise AIError("AI API không trả về nội dung.")
-            return text
+            return _completion(text, body, messages, self._model)
 
         raise AIError(f"Không kết nối được AI API: {last_error.__class__.__name__ if last_error else 'unknown'}")
 
@@ -107,6 +138,29 @@ def _extract_text(body: dict[str, Any]) -> str | None:
             return joined or None
     text = first.get("text")
     return text if isinstance(text, str) else None
+
+
+def _completion(text: str, body: dict[str, Any], messages: list[dict[str, str]],
+                model: str) -> Completion:
+    usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+    prompt = _int(usage.get("prompt_tokens"))
+    done = _int(usage.get("completion_tokens"))
+    if prompt or done:
+        return Completion(text=text, prompt_tokens=prompt, completion_tokens=done,
+                          model=str(body.get("model") or model))
+    # No usage block: estimate so the dashboard still shows a trend, marked as such.
+    sent = sum(len(m.get("content", "")) for m in messages)
+    return Completion(text=text, prompt_tokens=_approx(sent), completion_tokens=_approx(len(text)),
+                      estimated=True, model=str(body.get("model") or model))
+
+
+def _int(value: Any) -> int:
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
+def _approx(chars: int) -> int:
+    """Chars to tokens for Vietnamese-heavy text: roughly 3.5 characters per token."""
+    return max(1, round(chars / 3.5)) if chars > 2 else chars
 
 
 def describe_error(exc: Exception) -> dict[str, str]:

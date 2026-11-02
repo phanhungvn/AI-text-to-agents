@@ -146,7 +146,7 @@ export function AiTab() {
           gửi lên một lần và không bao giờ trả về trình duyệt — vì vậy không có ô hiện giá trị khoá cũ.
         </p>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Đường dẫn API (OpenAI-compatible)" hint="Ví dụ https://gateway.example.com/v1" htmlFor="ai-base-url">
             <Input
               id="ai-base-url"

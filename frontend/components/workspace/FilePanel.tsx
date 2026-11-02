@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { useToast } from "@/components/ui/Toast";
 import {
   describeError,
   fileExtension,
@@ -50,6 +51,7 @@ export function FilePanel({
   const [busy, setBusy] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
+  const toast = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
 
   const files = data?.files ?? [];
@@ -67,6 +69,7 @@ export function FilePanel({
       try {
         await uploadFile(sessionId, file);
         onUploaded();
+        toast.success(`Đã tải lên ${fileName(file.name)}`, "File nằm trong thư mục inputs/ của phiên này.");
       } catch (err) {
         setUploadError(describeError(err));
       } finally {

@@ -14,6 +14,7 @@ import { SessionRow } from "@/components/workspace/SessionRow";
 import { Button } from "@/components/ui/Button";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonList } from "@/components/ui/Skeleton";
+import { useToast } from "@/components/ui/Toast";
 import { useAuth } from "@/lib/auth";
 import { useNow } from "@/lib/hooks";
 import type { SessionListState } from "@/lib/use-sessions";
@@ -34,14 +35,17 @@ export function SessionSidebar({
 }) {
   const router = useRouter();
   const { user, isAdmin, signOut } = useAuth();
+  const toast = useToast();
   const now = useNow(1000);
 
   const handleDelete = async (id: string) => {
     if (!window.confirm("Xóa phiên này? Môi trường tạm thời, file và lịch sử sẽ bị hủy ngay.")) {
       return;
     }
+    const wasCurrent = id === currentId;
     await list.remove(id);
-    if (id === currentId) router.push("/chat");
+    toast.info(wasCurrent ? "Đã xoá đoạn chat" : "Đã xoá đoạn chat", "Môi trường tạm và file của phiên này đã bị huỷ.");
+    if (wasCurrent) router.push("/chat");
   };
 
   return (

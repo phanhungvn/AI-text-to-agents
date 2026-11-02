@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 
 import "./globals.css";
 import { AuthProvider } from "@/lib/auth";
+import { SiteProvider } from "@/lib/site";
 import { ThemeProvider, themeInitScript } from "@/lib/theme";
+import { ToastProvider } from "@/components/ui/Toast";
 
 export const metadata: Metadata = {
   title: {
@@ -26,7 +28,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           Bỏ qua điều hướng
         </a>
         <ThemeProvider>
-          <AuthProvider>{children}</AuthProvider>
+          <AuthProvider>
+            <SiteProvider>
+              <ToastProvider>{children}</ToastProvider>
+            </SiteProvider>
+          </AuthProvider>
         </ThemeProvider>
       </body>
     </html>

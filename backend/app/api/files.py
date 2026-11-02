@@ -49,8 +49,11 @@ def _safe_upload_name(raw: str) -> str:
     return wp.rel
 
 
-async def _ensure_workspace(session: ChatSession, sandbox: SandboxClient, db: DB) -> None:
-    limits = await effective_limits(db)
+async def _ensure_workspace(session: ChatSession, sandbox: SandboxClient, db: DB,
+                            user: User) -> None:
+    # Same layered limits the chat turn uses, so a sandbox created from an upload is
+    # built with the size the user's plan actually pays for.
+    limits = await effective_limits(db, user)
     try:
         await ToolExecutor(sandbox, limits).ensure_sandbox(session, db)
     except SandboxError as exc:
@@ -101,7 +104,7 @@ async def upload(
     rel_path: Annotated[str, Form()] = "",
 ) -> dict[str, Any]:
     session = await load_active_session(session_id, user, db)
-    limits = await effective_limits(db)
+    limits = await effective_limits(db, user)
     # The name travels with the multipart part, the way every HTTP client sends a file;
     # a separate filename field would silently be empty for anything but this UI.
     data = await file.read()
@@ -113,7 +116,7 @@ async def upload(
             "code": "too_large", "message": f"File vượt quá {limits['max_upload_mb']} MB."})
 
     target = _safe_upload_name(rel_path or file.filename or "")
-    await _ensure_workspace(session, sandbox, db)
+    await _ensure_workspace(session, sandbox, db, user)
     try:
         result = await sandbox.write(session.id, target, data)
     except SandboxError as exc:
@@ -137,7 +140,7 @@ async def list_files(session_id: str, user: Annotated[User, Depends(current_user
                      sandbox: Annotated[SandboxClient, Depends(get_sandbox)],
                      path: str = "") -> dict[str, Any]:
     session = await load_active_session(session_id, user, db)
-    limits = await effective_limits(db)
+    limits = await effective_limits(db, user)
     quota_kb = int(limits["workspace_mb"]) * 1024
     if not session.sandbox_id:
         return {"files": [], "used_kb": 0, "quota_kb": quota_kb}

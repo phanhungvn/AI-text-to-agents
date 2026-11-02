@@ -10,11 +10,34 @@ import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import { getAdminAudit, type AuditEvent } from "@/lib/api";
 import {
+  auditDetailText,
   auditKindLabel,
   describeError,
   formatDateTime,
   formatRelativeTime,
 } from "@/lib/format";
+
+/** Detail is a JSON object on the wire, so it has to be flattened before it is rendered. */
+function AuditRow({ event }: { event: AuditEvent }) {
+  const detail = auditDetailText(event.detail);
+  return (
+    <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3.5 py-2.5 text-xs">
+      <Badge tone="neutral" className="shrink-0" title={event.kind}>
+        {auditKindLabel(event.kind)}
+      </Badge>
+      <span className="min-w-0 flex-1 truncate text-muted" title={detail}>
+        {event.user_email ? `${event.user_email} · ` : ""}
+        {detail}
+      </span>
+      <span
+        className="shrink-0 font-mono text-[0.68rem] text-faint"
+        title={formatDateTime(event.created_at)}
+      >
+        {formatRelativeTime(event.created_at)}
+      </span>
+    </li>
+  );
+}
 
 export function AuditTab() {
   const [limit, setLimit] = useState(100);
@@ -91,21 +114,7 @@ export function AuditTab() {
       ) : (
         <ul className="card divide-y divide-line">
           {events.map((event, index) => (
-            <li
-              key={`${event.id}-${index}`}
-              className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3.5 py-2.5 text-xs"
-            >
-              <Badge tone="neutral" className="shrink-0" title={event.kind}>
-                {auditKindLabel(event.kind)}
-              </Badge>
-              <span className="min-w-0 flex-1 truncate text-muted" title={event.detail}>
-                {event.user_email ? `${event.user_email} · ` : ""}
-                {event.detail ?? ""}
-              </span>
-              <span className="shrink-0 font-mono text-[0.68rem] text-faint" title={formatDateTime(event.created_at)}>
-                {formatRelativeTime(event.created_at)}
-              </span>
-            </li>
+            <AuditRow key={`${event.id}-${index}`} event={event} />
           ))}
         </ul>
       )}

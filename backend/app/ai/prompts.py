@@ -69,7 +69,14 @@ GHI CHÚ VỀ MÃ NGUỒN:
 - run_python / run_javascript chỉ chạy trong sandbox không có mạng.
 - Không gọi hệ thống, không đọc đường dẫn tuyệt đối, không mở mạng, không cài đặt gói.
 - Để tính toán rồi xuất Excel/PDF/biểu đồ: tạo script trong scripts/, chạy, rồi dùng công cụ tài liệu.
-- File biểu đồ .png tạo bởi matplotlib trong outputs/ sẽ được ghi nhận là artifact."""
+- File biểu đồ .png tạo bởi matplotlib trong outputs/ sẽ được ghi nhận là artifact.
+
+GHI CHÚ VỀ TÀI LIỆU:
+- create_word / create_pdf hỗ trợ Markdown đơn giản: # ## ###, danh sách -, danh sách số, **in đậm**.
+- Công thức toán viết bằng LaTeX trong `$...$` (hoà trong câu) hoặc `$$...$$` (dòng riêng).
+  Hệ thống tự chuyển thành ảnh công thức trong Word và PDF, nên KHÔNG để LaTeX trần kiểu
+  `\\frac{{a}}{{b}}` nằm trong dấu ngoặc vuông, và cũng không cần tự vẽ công thức bằng run_python.
+- Tiền nong thì viết thường (50 000 đồng), không bọc `$` quanh số tiền."""
 
 
 def file_context(files: list[dict[str, Any]]) -> str:

@@ -243,3 +243,39 @@ export const IconTerminal = (p: IconProps) => (
     <path d="M12.5 14.5h4" />
   </Svg>
 );
+
+export const IconLayers = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M12 3.5 3.5 8l8.5 4.5L20.5 8Z" />
+    <path d="M3.5 12.5 12 17l8.5-4.5" />
+    <path d="M3.5 16.5 12 21l8.5-4.5" />
+  </Svg>
+);
+
+export const IconGlobe = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M3.6 9.5h16.8M3.6 14.5h16.8" />
+    <path d="M12 3.5c2.3 2.4 3.4 5.3 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.3-3.4-8.5S9.7 5.9 12 3.5Z" />
+  </Svg>
+);
+
+export const IconTag = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 11.5V5a1 1 0 0 1 1-1h6.5a1 1 0 0 1 .7.3l7.5 7.5a1 1 0 0 1 0 1.4l-6.5 6.5a1 1 0 0 1-1.4 0L4.3 12.2A1 1 0 0 1 4 11.5Z" />
+    <circle cx="8.5" cy="8.5" r="1.2" />
+  </Svg>
+);
+
+export const IconTicket = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 8.5V6.5h16v2a2.6 2.6 0 0 0 0 5v2H4v-2a2.6 2.6 0 0 0 0-5Z" />
+    <path d="M12.5 7v2M12.5 11.5v2M12.5 16v2" />
+  </Svg>
+);
+
+export const IconMenu = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 6.5h16M4 12h16M4 17.5h16" />
+  </Svg>
+);

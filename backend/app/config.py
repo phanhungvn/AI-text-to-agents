@@ -40,16 +40,19 @@ class Settings(BaseSettings):
     pids_limit: int = 64
     workspace_mb: int = 512
     command_timeout_s: int = 60
-    max_concurrent_sandboxes: int = 2
-    global_sandbox_cap: int = 4
+    max_concurrent_sandboxes: int = 4
+    global_sandbox_cap: int = 6
     max_upload_mb: int = 25
+    # Account-level ceilings, layered per plan and per user below these defaults.
+    max_sessions: int = 10
+    messages_per_hour: int = 60
+    monthly_tokens: int = 2_000_000
 
     admin_email: str = "admin@example.com"
     admin_password: str = ""
 
     cors_allowed_origins: str = ""
     login_rate_limit: int = 10
-    message_rate_limit: int = 30
 
     @field_validator("session_ttl_hours", "max_agent_steps", "memory_mb", "pids_limit",
                      "workspace_mb", "command_timeout_s", "max_concurrent_sandboxes",

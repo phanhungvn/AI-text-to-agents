@@ -16,9 +16,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 
 from app.agents.orchestrator import Orchestrator, StopRequested
-from app.ai import config as ai_config
+from app import usage
+from app.ai import models
 from app.ai.provider import AIError, AIProvider
-from app.config import settings
 from app.db import SessionLocal
 from app.models import ChatSession, Message, User, new_id, utcnow
 from app.sandbox.client import SandboxClient
@@ -38,6 +38,8 @@ HEARTBEAT_S = 15
 
 class MessageBody(BaseModel):
     content: str = Field(min_length=1, max_length=32_000)
+    # A catalogue id chosen in the picker — never a URL, never a key.
+    model_id: str = Field(default="", max_length=32)
 
 
 def _sse(event: str, data: dict[str, Any]) -> str:
@@ -70,10 +72,19 @@ async def stream_message(
     redis: Annotated[Any, Depends(get_redis)],
 ) -> StreamingResponse:
     session = await load_active_session(session_id, user, db)
-    limits = await effective_limits(db)
+    limits = await effective_limits(db, user)
+
+    budget = int(limits["monthly_tokens"])
+    if budget > 0:
+        spent = await usage.tokens_since(db, user.id, usage.month_start())
+        if spent >= budget:
+            raise HTTPException(status_code=429, detail={
+                "code": "token_budget_exceeded", "budget": budget, "spent": spent,
+                "message": f"Hạn mức token tháng của bạn ({budget:,} token) đã hết. "
+                           "Hãy liên hệ quản trị viên để nâng gói."})
 
     limiter = RateLimiter(redis, db)
-    hourly = int((user.quota or {}).get("messages_per_hour", settings.message_rate_limit * 2))
+    hourly = int(limits["messages_per_hour"])
     allowed, retry_after = await limiter.hit(f"msg|{user.id}", hourly, 3_600)
     if not allowed:
         raise HTTPException(status_code=429, detail={
@@ -99,7 +110,10 @@ async def stream_message(
                        ip=audit.client_ip(request), detail={"chars": len(body.content)})
 
     history = await _history(db, session.id, exclude_id=user_message.id)
-    provider = AIProvider(request.app.state.http, await ai_config.effective(db))
+    # The picker only ever sends an id from the admin catalogue; resolve() falls back to
+    # the global AI configuration when it is empty or no longer active.
+    ai_values, _ = await models.resolve(db, body.model_id)
+    provider = AIProvider(request.app.state.http, ai_values)
     executor = ToolExecutor(sandbox, limits)
     agent = Orchestrator(provider, executor, request.app.state.policy, limits, redis)
     run_id = new_id()
@@ -129,7 +143,10 @@ async def stream_message(
                 stored = Message(id=new_id(), session_id=session_id_value, role="assistant",
                                  content=payload.get("text", ""),
                                  meta={"kind": "final", "artifacts": artifacts,
-                                       "steps": payload.get("steps"), "run_id": run_id})
+                                       "steps": payload.get("steps"), "run_id": run_id,
+                                       "model": ai_values["ai_label"],
+                                       "tokens": int(payload.get("tokens") or 0),
+                                       "tokens_estimated": bool(payload.get("tokens_estimated"))})
                 run_db.add(stored)
                 await run_db.commit()
                 payload["message_id"] = stored.id

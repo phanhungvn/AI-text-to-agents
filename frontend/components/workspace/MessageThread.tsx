@@ -7,17 +7,30 @@ import { ArtifactList } from "@/components/workspace/ArtifactList";
 import { Markdown } from "@/components/Markdown";
 import { ToolCard } from "@/components/workspace/ToolCard";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { formatDateTime } from "@/lib/format";
+import { formatCompact, formatDateTime } from "@/lib/format";
+import type { MessageMeta } from "@/lib/api";
 import { artifactsOf, toolItemFromPersisted, type ThreadItem } from "@/lib/workspace-types";
 import { cn } from "@/lib/utils";
+
+/** "GPT-4o · 812 token (ước lượng)" — only when the message carries a model label. */
+function modelFootnote(meta: MessageMeta | undefined): string | null {
+  const model = typeof meta?.model === "string" ? meta.model.trim() : "";
+  if (model.length === 0) return null;
+  const tokens = typeof meta?.tokens === "number" && Number.isFinite(meta.tokens) ? meta.tokens : null;
+  if (tokens === null) return model;
+  const estimated = meta?.tokens_estimated === true ? " (ước lượng)" : "";
+  return `${model} · ${formatCompact(tokens)} token${estimated}`;
+}
 
 function Bubble({
   role,
   timestamp,
+  footnote,
   children,
 }: {
   role: "user" | "assistant" | "system";
   timestamp?: string;
+  footnote?: string;
   children: ReactNode;
 }) {
   const isUser = role === "user";
@@ -40,6 +53,9 @@ function Bubble({
           </div>
         ) : null}
         {children}
+        {footnote ? (
+          <p className="mt-1.5 text-[0.65rem] text-faint">{footnote}</p>
+        ) : null}
         {timestamp ? (
           <p className="mt-1.5 text-[0.65rem] text-faint">{formatDateTime(timestamp)}</p>
         ) : null}
@@ -110,6 +126,8 @@ export function MessageThread({
           case "message": {
             const meta = item.message.meta;
             const artifacts = artifactsOf(meta?.artifacts);
+            const footnote =
+              item.message.role === "assistant" ? modelFootnote(meta) : null;
             const tools = meta?.tool_calls?.length
               ? meta.tool_calls.map(toolItemFromPersisted)
               : null;
@@ -118,6 +136,7 @@ export function MessageThread({
                 <Bubble
                   role={item.message.role}
                   timestamp={item.message.created_at}
+                  footnote={footnote ?? undefined}
                 >
                   {item.message.role === "user" ? (
                     <p className="whitespace-pre-wrap break-words text-sm">{item.message.content}</p>

@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/Button";
 import { Drawer } from "@/components/ui/Drawer";
 import { EmptyState, ErrorState } from "@/components/ui/EmptyState";
 import { SkeletonCard } from "@/components/ui/Skeleton";
+import { useToast } from "@/components/ui/Toast";
 import { useAuth } from "@/lib/auth";
 import { UI, describeError } from "@/lib/format";
 import { useMediaQuery } from "@/lib/hooks";
@@ -96,7 +97,7 @@ export function Workspace({ sessionId }: { sessionId: string }) {
   const workspace = useWorkspace(sessionId);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const toast = useToast();
 
   const isTabletDown = useMediaQuery("(max-width: 1279px)");
   const isMobileDown = useMediaQuery("(max-width: 767px)");
@@ -104,22 +105,17 @@ export function Workspace({ sessionId }: { sessionId: string }) {
   const threadRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
 
-  useEffect(() => {
-    if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 4500);
-    return () => window.clearTimeout(id);
-  }, [toast]);
-
   const startNewSession = useCallback(async () => {
     try {
       const created = await list.createOptimistic();
       setSidebarOpen(false);
       setPanelOpen(false);
+      toast.success("Đã tạo đoạn chat mới", "Môi trường tạm này sẽ tự xoá sau 24 giờ.");
       router.push(`/chat/${created.id}`);
     } catch (err) {
-      setToast(describeError(err));
+      toast.error(describeError(err));
     }
-  }, [list, router]);
+  }, [list, router, toast]);
 
   const scrollToBottom = useCallback(() => {
     const el = threadRef.current;
@@ -314,6 +310,9 @@ export function Workspace({ sessionId }: { sessionId: string }) {
                   ? "Agent đang chạy. Hãy chờ kết quả hoặc bấm Stop để dừng."
                   : undefined
             }
+            models={workspace.models}
+            modelId={workspace.modelId}
+            onModelChange={workspace.setModelId}
             onSend={(content) => workspace.send(content)}
             onStop={workspace.stop}
           />
@@ -336,15 +335,6 @@ export function Workspace({ sessionId }: { sessionId: string }) {
       <Drawer open={sidebarOpen} onClose={() => setSidebarOpen(false)} title="Phiên làm việc" side="left">
         {sidebar}
       </Drawer>
-
-      {toast ? (
-        <p
-          role="alert"
-          className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-2xl border border-danger/40 bg-panel px-4 py-2.5 text-sm text-danger shadow-pop"
-        >
-          {toast}
-        </p>
-      ) : null}
     </div>
   );
 }

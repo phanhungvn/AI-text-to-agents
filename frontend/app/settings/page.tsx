@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { AppHeader } from "@/components/AppHeader";
 import { RequireAuth } from "@/components/AuthGuard";
 import { IconClock, IconLogout, IconShield } from "@/components/Icons";
+import { AnnouncementBanner, SiteFooter } from "@/components/SiteChrome";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/EmptyState";
@@ -150,9 +151,13 @@ function Settings() {
 export default function SettingsPage() {
   return (
     <RequireAuth>
-      <div className="min-h-dvh bg-canvas">
+      <AnnouncementBanner />
+      <div className="flex min-h-dvh flex-col bg-canvas">
         <AppHeader active="settings" />
-        <Settings />
+        <div className="flex-1">
+          <Settings />
+        </div>
+        <SiteFooter />
       </div>
     </RequireAuth>
   );

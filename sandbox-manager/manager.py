@@ -578,6 +578,13 @@ async def destroy(session_id: str) -> dict[str, Any]:
                 pass
         if session_dir.exists():
             _rmtree_writable(session_dir)
+        # The manager's own record lives beside the tree, not inside it, so removing the
+        # tree never reaches it. Without this every session that ever ran leaves a
+        # .meta.json on the host indefinitely — the one trace the 24 h destruction
+        # promise has to cover, since it holds the session's uid and last-used stamp.
+        meta = meta_path(session_id)
+        if meta.exists():
+            meta.unlink()
 
     await asyncio.to_thread(_do)
     return {"ok": True, "state": "destroyed", "bytes_freed": freed}
@@ -683,6 +690,15 @@ async def orphans() -> dict[str, Any]:
             if entry.is_dir() and SESSION_RE.match(entry.name):
                 items.append({"session_id": entry.name, "kind": "workspace",
                               "bytes": dir_bytes(entry), "idle_s": round(idle_seconds(entry.name), 1)})
+            elif entry.name.endswith(".meta.json"):
+                # A record whose tree is already gone: it was written beside the workspace,
+                # so nothing removed it. Reporting it here lets the worker's orphan sweep
+                # delete it through the same destroy() path that now unlinks it.
+                sid = entry.name[: -len(".meta.json")]
+                if SESSION_RE.match(sid) and not (WORKSPACES / sid).exists():
+                    items.append({"session_id": sid, "kind": "meta",
+                                  "bytes": entry.stat().st_size,
+                                  "idle_s": round(idle_seconds(sid), 1)})
     return {"orphans": items}
 
 

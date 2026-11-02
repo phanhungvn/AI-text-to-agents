@@ -6,13 +6,16 @@ import {
   getSession,
   isApiError,
   isSessionExpired,
+  listChatModels,
   listFiles,
   getSnapshotSandbox,
   stopSession,
   streamMessage,
   type Artifact,
   type ChatMessage,
+  type ChatModel,
   type FileList,
+  type MessageMeta,
   type SandboxInfo,
   type SessionInfo,
   type StreamEvent,
@@ -28,6 +31,63 @@ import {
 } from "./workspace-types";
 
 const REFRESH_MS = 20_000;
+
+/** Key the chosen model id is remembered under, so it survives reloads. */
+const MODEL_STORAGE_KEY = "studio.model";
+
+/* Module-level catalogue cache: fetch `/api/models` at most once per client
+ * session and keep it out of the send/stream hot path. */
+let modelsCache: ChatModel[] | null = null;
+let modelsPromise: Promise<ChatModel[]> | null = null;
+
+function loadChatModels(): Promise<ChatModel[]> {
+  if (modelsCache) return Promise.resolve(modelsCache);
+  if (!modelsPromise) {
+    modelsPromise = listChatModels()
+      .then((list) => {
+        modelsCache = list;
+        return list;
+      })
+      .catch(() => {
+        // Empty catalogue is indistinguishable from "admin added no model yet":
+        // drop the promise so a later mount can retry, but never throw.
+        modelsPromise = null;
+        return [] as ChatModel[];
+      });
+  }
+  return modelsPromise;
+}
+
+/**
+ * Validate a stored id against the catalogue. `""` is a real choice ("hệ thống"),
+ * so it is kept; a stale/absent id falls back to the default model, else `""`.
+ */
+function resolveModelId(stored: string | null, models: ChatModel[]): string {
+  if (stored !== null) {
+    if (stored === "") return "";
+    if (models.some((model) => model.id === stored)) return stored;
+  }
+  const fallback = models.find((model) => model.is_default);
+  return fallback ? fallback.id : "";
+}
+
+function readStoredModelId(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(MODEL_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredModelId(id: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(MODEL_STORAGE_KEY, id);
+  } catch {
+    /* storage unavailable (private mode) — choice simply is not remembered */
+  }
+}
 
 export interface WorkspaceState {
   session: SessionInfo | null;
@@ -45,6 +105,9 @@ export interface WorkspaceState {
   sandboxError: string | null;
   countdown: { remaining: number; label: string; expired: boolean };
   totalSeconds: number;
+  models: ChatModel[];
+  modelId: string;
+  setModelId: (id: string) => void;
   send: (content: string) => void;
   stop: () => void;
   reload: () => void;
@@ -67,6 +130,8 @@ export function useWorkspace(sessionId: string): WorkspaceState {
   const [filesError, setFilesError] = useState<string | null>(null);
   const [sandboxError, setSandboxError] = useState<string | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState<number | undefined>(undefined);
+  const [models, setModels] = useState<ChatModel[]>(modelsCache ?? []);
+  const [modelId, setModelIdState] = useState("");
 
   const idRef = useRef(0);
   const nextId = useCallback(() => {
@@ -80,6 +145,9 @@ export function useWorkspace(sessionId: string): WorkspaceState {
   const stopRequestedRef = useRef(false);
   const expiredRef = useRef(false);
   const runningRef = useRef(false);
+  // Latest chosen model, read at send time so `send` stays stable and never
+  // streams a stale id.
+  const modelIdRef = useRef("");
 
   const countdown = useCountdown(remainingSeconds);
 
@@ -90,6 +158,30 @@ export function useWorkspace(sessionId: string): WorkspaceState {
   useEffect(() => {
     runningRef.current = running;
   }, [running]);
+
+  useEffect(() => {
+    modelIdRef.current = modelId;
+  }, [modelId]);
+
+  // Fetch the model catalogue once per client session (module cache) and
+  // resolve the remembered choice against it. Kept out of the send hot path.
+  useEffect(() => {
+    let active = true;
+    void loadChatModels().then((list) => {
+      if (!active) return;
+      setModels(list);
+      setModelIdState(resolveModelId(readStoredModelId(), list));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const setModelId = useCallback((id: string) => {
+    modelIdRef.current = id;
+    setModelIdState(id);
+    writeStoredModelId(id);
+  }, []);
 
   const markExpired = useCallback(() => {
     if (expiredRef.current) return;
@@ -354,12 +446,20 @@ export function useWorkspace(sessionId: string): WorkspaceState {
 
         case "final": {
           const id = streamIdRef.current;
+          const meta: MessageMeta = {};
+          if (event.artifacts && event.artifacts.length > 0) meta.artifacts = event.artifacts;
+          if (typeof event.steps === "number") meta.steps = event.steps;
+          if (typeof event.model === "string" && event.model.length > 0) meta.model = event.model;
+          if (typeof event.tokens === "number") meta.tokens = event.tokens;
+          if (typeof event.tokens_estimated === "boolean") {
+            meta.tokens_estimated = event.tokens_estimated;
+          }
           const message: ChatMessage = {
             id: event.message_id,
             role: "assistant",
             content: event.text,
             created_at: new Date().toISOString(),
-            meta: event.artifacts?.length ? { artifacts: event.artifacts } : undefined,
+            meta: Object.keys(meta).length > 0 ? meta : undefined,
           };
           setItems((previous) => {
             const without =
@@ -417,7 +517,13 @@ export function useWorkspace(sessionId: string): WorkspaceState {
 
       void (async () => {
         try {
-          await streamMessage(sessionId, trimmed, { onEvent: handleEvent }, controller.signal);
+          await streamMessage(
+            sessionId,
+            trimmed,
+            { onEvent: handleEvent },
+            controller.signal,
+            modelIdRef.current,
+          );
         } catch (err) {
           if (isSessionExpired(err)) {
             markExpired();
@@ -495,6 +601,9 @@ export function useWorkspace(sessionId: string): WorkspaceState {
     sandboxError,
     countdown: { remaining: countdown.remaining, label: countdown.label, expired: countdown.expired },
     totalSeconds,
+    models,
+    modelId,
+    setModelId,
     send,
     stop,
     reload: () => void load(),

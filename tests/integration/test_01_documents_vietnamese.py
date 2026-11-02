@@ -13,7 +13,7 @@ import pytest
 
 from app.sandbox.client import SandboxClient
 
-from helpers import call_tool, require_ai, unique_path
+from helpers import BASE_URL, call_tool, require_ai, unique_path
 
 VI_TEXT = (
     "# Báo cáo thực tập\n"
@@ -48,6 +48,46 @@ async def test_create_word_with_vietnamese(runtime, sandbox_manager: SandboxClie
         body = archive.read("word/document.xml")
     assert "Người thực hiện".encode() in body
     assert "người dùng".encode() in body
+
+
+MATH_TEXT = (
+    "# Bộ Bài Tập Toán 10\n"
+    "Bài 1: Phương trình $x^2 - 3x + 2 = 0$ có hai nghiệm.\n"
+    "Bài 2: Cho $A = \\{x \\in \\mathbb{R} \\mid -3 \\le x < 5\\}$ và $B = (-1; 7]$.\n"
+    "Bài 3: Giải bất phương trình $$\\frac{\\sqrt{x+1}}{x-2} \\ge 0$$\n"
+    "Bài 4: Giá bán là $5 và $10 cho mỗi cuốn vở.\n"
+)
+
+
+@pytest.mark.asyncio
+async def test_latex_becomes_a_formula_not_source_code(runtime,
+                                                       sandbox_manager: SandboxClient):
+    """A worksheet opened in Word must show formulas, not `\\frac{...}{...}`."""
+    session_id = await runtime()
+    docx = await call_tool(sandbox_manager, session_id, "create_word", {
+        "filename": "toan-10.docx", "title": "Bộ Bài Tập Toán 10",
+        "content": MATH_TEXT, "output": "outputs",
+    })
+    assert docx["ok"], docx
+    raw = await sandbox_manager.read(session_id, docx["artifacts"][0])
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        media = [name for name in archive.namelist() if name.startswith("word/media/")]
+        body = archive.read("word/document.xml").decode("utf-8")
+    assert len(media) >= 4, f"công thức không thành ảnh: {media}"
+    for leftover in ("\\frac", "\\mathbb", "$x^2$", "\\ge"):
+        assert leftover not in body, f"LaTeX còn nguyên trong Word: {leftover}"
+    # Money is not a formula: the $ pairs around prices stay exactly as written.
+    assert "$5 và $10" in body
+
+    pdf = await call_tool(sandbox_manager, session_id, "create_pdf", {
+        "filename": "toan-10.pdf", "title": "Bộ Bài Tập Toán 10",
+        "content": MATH_TEXT, "output": "outputs", "language": "vi",
+    })
+    assert pdf["ok"], pdf
+    pdf_raw = await sandbox_manager.read(session_id, pdf["artifacts"][0])
+    assert pdf_raw[:4] == b"%PDF"
+    assert b"/Image" in pdf_raw, "PDF không nhúng ảnh công thức"
+    assert b"\\frac" not in pdf_raw
 
 
 @pytest.mark.asyncio

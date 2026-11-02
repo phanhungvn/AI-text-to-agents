@@ -63,12 +63,22 @@ const config: Config = {
           from: { opacity: "0", transform: "translateY(4px)" },
           to: { opacity: "1", transform: "translateY(0)" },
         },
+        "toast-in": {
+          from: { opacity: "0", transform: "translateY(10px) scale(0.97)" },
+          to: { opacity: "1", transform: "translateY(0) scale(1)" },
+        },
+        "toast-life": {
+          from: { transform: "scaleX(1)" },
+          to: { transform: "scaleX(0)" },
+        },
         shimmer: {
           "100%": { transform: "translateX(100%)" },
         },
       },
       animation: {
         "fade-in": "fade-in 0.24s ease-out both",
+        "toast-in": "toast-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) both",
+        "toast-life": "toast-life linear both",
       },
     },
   },

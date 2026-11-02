@@ -25,7 +25,7 @@ LLM** trước khi được thực thi.
 | 8 | File / Artifact Manager | `backend/app/api/files.py`, `app/tools/executor.py` | Upload, tải về, danh sách file, liên kết tải ký số hết hạn cùng phiên. |
 | 9 | AuthN / AuthZ | `backend/app/security/` | JWT HS256 + `jti` thu hồi được, cookie HttpOnly/SameSite, CSRF, vai trò `admin`/`user`. |
 | 10 | Session Lifecycle Manager | `backend/app/sessions/lifecycle.py`, `workers/cleanup_worker.py` | TTL 24h cứng, trạng thái ACTIVE → CLOSING → EXPIRED → DELETED, dọn sandbox mồ côi. |
-| 11 | Monitoring / Audit / Admin | `backend/app/security/audit.py`, `frontend/components/admin/` | Dashboard: sức khoẻ dịch vụ, giới hạn, người dùng, phiên, nhật ký kiểm toán tiếng Việt. |
+| 11 | Monitoring / Audit / Admin | `backend/app/api/admin.py`, `admin_catalog.py`, `frontend/components/admin/` | Trang quản trị 11 mục, chia 4 nhóm: **Giám sát** (Trang chủ có biểu đồ, Phiên làm việc, Nhật ký hệ thống realtime kèm CPU/RAM/dịch vụ ở chân trang, Kiểm toán), **Cấu hình** (Cấu hình AI, Model AI, Cấu hình đoạn chat, Cài đặt website), **Kinh doanh** (Gói sử dụng, Mã giảm giá), **Tài khoản** (Người dùng: tạo tài khoản, đổi quyền, đổi mật khẩu, gán gói, giới hạn riêng). Không cần shell trên host. |
 
 ### Sơ đồ luồng một lượt chat
 
@@ -87,16 +87,18 @@ agent-studio/
 ├── backend/          FastAPI + SQLAlchemy + Alembic
 │   └── app/
 │       ├── agents/       orchestrator (vòng lặp bước)
-│       ├── ai/           adapter OpenAI-compatible + sửa JSON lỗi
-│       ├── api/          auth, sessions, files, chat, admin, health
+│       ├── ai/           adapter OpenAI-compatible + sửa JSON lỗi + danh mục model
+│       ├── api/          auth, sessions, files, chat, admin, admin_catalog, health
 │       ├── security/     policy, paths, tokens, passwords, ratelimit, audit
 │       ├── sessions/     lifecycle (TTL, teardown, orphan GC)
-│       └── tools/        spec.py (27 công cụ), executor.py
+│       ├── tools/        spec.py (27 công cụ), executor.py
+│       └── (gốc)        quota.py (12 key + khoảng hợp lệ), billing.py (gói + coupon),
+│                        site.py (giao diện web), logs.py (stream Redis), usage.py (token)
 ├── sandbox-manager/  dịch vụ tin cậy, là chỗ duy nhất được chạm docker.sock
 ├── sandbox-image/    ảnh chạy code của người dùng + agenttools/cli.py
-├── frontend/         Next.js App Router (chat, admin, settings, login)
+├── frontend/         Next.js App Router (chat, admin 11 mục, settings, login)
 ├── workers/          cleanup_worker.py — quét TTL và sandbox mồ côi mỗi 30s
-├── tests/            unit + integration (10 nhóm bắt buộc)
+├── tests/            unit + integration (11 nhóm bắt buộc)
 ├── scripts/          bootstrap-env, deploy, smoke, test, backup, rollback
 ├── docs/             API.md, DEPLOYMENT.md
 └── infrastructure/   nginx-agentstudio.conf (HTTPS + domain riêng)
@@ -104,23 +106,39 @@ agent-studio/
 
 ---
 
-## 4. Giới hạn mặc định (chỉnh được trong Dashboard › Giới hạn)
+## 4. Giới hạn mặc định (chỉnh được trong Dashboard › Cấu hình đoạn chat)
 
 | Giới hạn | Giá trị | Ghi chú |
 |---|---|---|
-| Bộ nhớ / sandbox | 1024 MB | sàn cứng: gVisor + numpy/matplotlib cần chỗ |
+| Bộ nhớ / sandbox | 1024 MB | sàn cứng: gVisor + numpy/matplotlib cần chỗ; trần 8192 MB |
 | CPU | 1 vCPU | `nano_cpus` |
 | Dung lượng workspace | 512 MB | |
 | Số tiến trình | 64 | guest ≤ 32 process (mỗi process = 1 thread host) |
 | Thời gian một lệnh | 60 s | `timeout -k` + CLI tự báo trước khi bị giết |
 | Bước agent / lượt | 15 | |
 | Sandbox đồng thời / tài khoản | 2 | hết chỗ → 503, không xếp hàng ngầm |
-| Sandbox đồng thời / máy | 3 | `GLOBAL_SANDBOX_CAP` |
+| Sandbox đồng thời / máy | 6 | `GLOBAL_SANDBOX_CAP` — tinh theo RAM |
 | Upload | 25 MB | |
 | TTL phiên | 24 giờ | **không** gia hạn khi có hoạt động |
+| Đoạn chat đồng thời / tài khoản | 10 | `MAX_SESSIONS` — tạo phiên thứ 11 → 503 `capacity_full` kèm `cap`/`active` |
+| Tin nhắn / giờ | 60 | `MESSAGES_PER_HOUR` — vượt → 429 `rate_limited` |
+| Token / tháng | 2.000.000 | `MONTHLY_TOKENS` — hết → 429 `token_budget_exceeded`, tin nhắn nói rõ liên hệ quản trị viên |
 
 Mỗi chương trình của người dùng còn bị bọc thêm `prlimit` (`RLIMIT_AS`, `RLIMIT_NPROC`,
 `RLIMIT_CPU`) và `timeout`, vì cgroup một mình không chặn được trường hợp fork-bomb trong guest.
+
+**Bốn lớp giới hạn** (`backend/app/quota.py` + `effective_limits()`), lớp sau thắng lớp trước:
+mặc định trong `.env` → gói sử dụng của người dùng → hàng số nền tảng mà admin sửa trong
+Dashboard → quota riêng của từng người dùng. Hai nhóm key đi theo thứ tự khác nhau có chủ đích:
+
+| Nhóm | Key | Thứ tự | Lý do |
+|---|---|---|---|
+| Sandbox | `memory_mb`, `cpu`, `pids`, `workspace_mb`, `command_timeout_s`, `max_agent_steps`, `max_concurrent_sandboxes`, `max_upload_mb`, `session_ttl_hours` | `.env` → gói → **nền tảng** → quota | RAM/CPU là phần cứng thật: một gói quảng cáo không được phép nâng chúng lên quá mức máy chịu nổi. |
+| Tài khoản | `max_sessions`, `messages_per_hour`, `monthly_tokens` | `.env` → nền tảng → **gói** → quota | Mua gói chính là cách một người dùng được nhiều phòng chat và nhiều token hơn mặc định. |
+
+Giá trị nằm ngoài khoảng trong `quota.RANGES` bị **bỏ** chứ không kẹp lại — một con số cũ lưu
+trong DB không được âm thầm trở thành trần mà sandbox bị dựng theo. Nhóm tài khoản do backend
+chặn (xem §5 điều 6 và `backend/app/api/chat.py`), nhóm sandbox do Sandbox Manager cưỡng chế.
 
 ---
 
@@ -142,7 +160,8 @@ Mỗi chương trình của người dùng còn bị bọc thêm `prlimit` (`RLI
    thư mục workspace; liên kết tải chết theo phiên. Người dùng nhận đúng thông điệp:
    *"Phiên làm việc đã kết thúc sau 24 giờ. Môi trường tạm thời và các file của phiên đã được xóa."*
 6. **Giới hạn tốc độ**: cửa sổ cố định trên Redis (Lua, có DB fallback): 10 lần đăng nhập/5 phút
-   theo email + IP, 30 tin nhắn/giờ theo tài khoản, 429 kèm `Retry-After` luôn > 0.
+   theo email + IP, 60 tin nhắn/giờ theo tài khoản (`MESSAGES_PER_HOUR`, gói trả phí hoặc quota
+   riêng nâng hạ được, xem §4), ngân sách token theo tháng. 429 kèm `Retry-After` luôn > 0.
 7. **HTTPS + security header**: backend đặt header cho mọi response `/api/*`;
    `frontend/next.config.ts` đặt CSP, HSTS, nosniff, frame-ancestors… cho các trang HTML.
    Xem `docs/DEPLOYMENT.md` để bật HTTPS qua nginx.
@@ -154,11 +173,11 @@ Mỗi chương trình của người dùng còn bị bọc thêm `prlimit` (`RLI
 ## 6. Kiểm thử
 
 ```bash
-bash scripts/test.sh              # 25 unit + ~60 integration, không tốn tiền API
-bash scripts/test.sh --agent      # thêm 4 lượt agent gọi AI thật
+bash scripts/test.sh              # 79 unit + 83 integration (5 lượt agent gọi AI thật)
+bash scripts/test.sh unit         # riêng test chính sách, không tốn tiền API
 ```
 
-10 nhóm bắt buộc tương ứng 10 file trong `tests/integration/`:
+11 nhóm bắt buộc tương ứng 11 file trong `tests/integration/`:
 
 | Nhóm | Kiểm gì |
 |---|---|
@@ -166,25 +185,25 @@ bash scripts/test.sh --agent      # thêm 4 lượt agent gọi AI thật
 | `test_02_multistep_pipeline` | Pipeline Python → Excel → PNG → PDF → ZIP; agent tự chạy nhiều bước |
 | `test_03_session_isolation` | Hai phiên của *cùng* một người dùng không thấy được file của nhau, uid khác nhau |
 | `test_04_host_protection` | Sandbox không thấy process/network/disk của host, không có docker.sock |
-| `test_05_malicious_execution` |Mã độc, escape path, gọi binary lạ → từ chối |
+| `test_05_malicious_execution` | Mã độc, escape path, gọi binary lạ → từ chối |
 | `test_06_resource_limits` | Timeout, hết RAM, fork bomb, vượt quota workspace |
 | `test_07_session_expiry` | TTL huỷ đúng thứ tự, dọn sạch bảng, **dọn tiếp sau khi restart** |
 | `test_08_prompt_injection` | Chỉ thị độc trong file upload không làm đổi chính sách |
 | `test_09_session_ownership` | Cross-user 404/403, CSRF, thu hồi token khi đăng xuất |
 | `test_10_production_readiness` | Health, security header, Zip Slip/Bomb, SSRF, giới hạn upload, CSP trên HTML |
+| `test_11_admin_console` | 24 route quản trị: user thường 403 / vô danh 401 trên *từng* route, khoá AI không bao giờ rời backend, giá trị gói/coupon/sai định dạng bị chặn bằng code riêng, biểu đồ đủ ngày trong khoảng, terminal log + SSE, giới hạn nền tảng giữ nguyên key không đụng, và **số phòng chat thật** do gói/quota quyết định (503 `capacity_full` kèm `cap`) |
 
-Kết quả chạy trên VPS production ngày 2026-11-02 (bản đang deploy):
+Kết quả chạy trên VPS production, đêm 2026-11-02 (23:35 → 23:48, đúng bản đang deploy):
 
 ```
-unit: 25 passed
-integration (không AI): 63 passed, 1 skipped, 2 failed
+162 passed, 0 skipped, exit 0     # unit 79 + integration 83, chạy trong 13 phút 11 giây
 ```
 
-Hai test `@pytest.mark.agent` (`test_agent_produces_word_and_pdf`,
-`test_agent_runs_the_pipeline`) **phụ thuộc hành vi của model**: pipeline nhiều bước có thể
-hoàn tất (đã thấy tạo đủ ZIP/XLSX/PDF) hoặc model "tường thuật thành công" mà không gọi công cụ
-nào. Test giữ nguyên mức đòi hỏi ≥3 bước công cụ và **được báo là chưa đạt ổn định** — xem
-*Giới hạn đã biết*.
+`pytest --collect-only` đếm 79 unit (41 quy tắc quản trị + 25 policy engine + 13 cấu hình AI)
+và 83 integration trên 11 file; cả 162 đều in dấu chấm, không có `F`/`E`/`s` nào.
+Trước đó hai test `@pytest.mark.agent` từng red vì model "tường thuật thành công" thay vì gọi
+công cụ; lần chạy này cả năm lượt agent (`-m agent`) đều đi qua đủ pipeline (xem
+*Giới hạn đã biết* ở §9).
 
 ---
 
@@ -200,7 +219,13 @@ dịch sang tiếng Việt ở cột "Loại sự kiện":
 
 - `docker compose logs -f backend worker sandbox-manager web`
 - `GET /api/health` → runtime cách ly, database, Redis, AI đã cấu hình hay chưa.
-- Dashboard › Nhật ký kiểm toán: đăng nhập, từ chối chính sách, upload/tải, giới hạn tốc độ.
+- Dashboard › Nhật ký hệ thống: terminal log thời gian thực (`GET /api/admin/logs` +
+  `/logs/stream` qua SSE), 500 dòng gần nhất nằm trong Redis `logs:stream`, chân trang hiện
+  CPU/RAM/disk và trạng thái 4 dịch vụ (database, redis, sandbox-manager, cleanup-worker).
+  Số liệu host lấy từ Sandbox Manager — service duy nhất chạy trên host — vì backend không có
+  `/proc` hay docker.sock.
+- Dashboard › Kiểm toán: đăng nhập, từ chối chính sách, upload/tải, giới hạn tốc độ, mọi thao
+  tác quản trị (một dòng audit cũng là một dòng log tiếng Việt).
 - Uvicorn chạy với `--no-access-log --no-server-header`; log HTTP của httpx bị hạ xuống WARNING
   để dòng chảy chỉ còn log nghiệp vụ.
 
@@ -219,6 +244,9 @@ Toàn bộ trong `.env.example`; **không commit `.env`**. Điểm đáng chú �
 | `GLOBAL_SANDBOX_CAP` | trần sandbox của cả máy, bảo vệ RAM VPS |
 | `PUBLIC_BIND` / `PUBLIC_PORT` | mặc định `0.0.0.0:8392`; đổi `127.0.0.1` khi đã đặt nginx |
 | `ORPHAN_GRACE_S` | sandbox mới tạo được "ân hạn" 90s trước khi bị coi là mồ côi |
+| `MESSAGES_PER_HOUR` | cửa sổ 429 theo Redis (Lua, có DB fallback) cho tin nhắn; cũng là trần định mức mặc định mà gói/quota riêng nâng hạ |
+| `LOGIN_RATE_LIMIT` | số lần đăng nhập được thử trong 5 phút theo email + IP |
+| `MAX_SESSIONS` / `MONTHLY_TOKENS` | trần mặc định của tầng tài khoản (số đoạn chat đồng thời, ngân sách token/tháng) — gói và ghi đè theo người dùng nằm trên con số này |
 
 ---
 
@@ -228,15 +256,17 @@ Toàn bộ trong `.env.example`; **không commit `.env`**. Điểm đáng chú �
    gọi công cụ nào. Orchestrator không bịa artefact (danh sách file luôn lấy từ workspace thật),
    nhưng nó không phản bác được lời khẳng định sai trong văn bản. Cần hạ `AI_TEMPERATURE`,
    hoặc thêm bước "verify trước khi nói xong" nếu độ tin cậy này là yêu cầu cứng.
-2. **Chưa HTTPS.** `8392` là HTTP, nghĩa là cookie và mật khẩu đi clair trên mạng. Bật
+2. **Chưa HTTPS.** `8392` là HTTP, nghĩa là cookie và mật khẩu đi dạng chữ rõ trên mạng. Bật
    `infrastructure/nginx-agentstudio.conf` + Let's Encrypt trước khi mở cho người dùng thật.
 3. **CSP của HTML cần `'unsafe-inline'`** cho script/style vì Next nhúng runtime inline. Muốn
    nonce thì phải để một proxy sinh nonce trước web.
 4. **Giới hạn không phải lời hứa tuyệt đối.** Cách ly dựa trên gVisor + cgroup + chính sách;
    vẫn còn rủi ro lỗi của runsc, lỗi kernel, hoặc lỗi trong 27 công cụ. Không thiết kế cho
    dữ liệu tuyệt mật hay chạy mã của người lạ trên hạ tầng chung.
-5. **Môt sandbox ~= 1 GB RAM**, nên VPS 11 GB chỉ chịu khoảng 3 phiên chạy đồng thời
-   (`GLOBAL_SANDBOX_CAP=3`). Vượt trần → 503 "tài nguyên không đủ", có thông báo rõ ràng.
+5. **Trần sandbox là trần *lệnh đang chạy*, không phải trần phiên.** Một phiên rỗng chỉ tốn
+   ~15 MB; mức 1 GB chỉ bị ghi nhớ khi chạy lệnh bên trong, và mỗi phiên chạy từng lệnh một.
+   Vì vậy `GLOBAL_SANDBOX_CAP=6` là vừa trên VPS 12 GB ở bản đang deploy. Vượt trần → 503
+   "Máy chủ hết suất sandbox" kèm thông báo rõ ràng, không xếp hàng ngầm, không swap ngầm.
 6. **Nhật ký kiểm toán là dữ liệu nhạy cảm** (email, IP, tên file). Worker cắt bản ghi cũ sau
    30 ngày; nếu phải tuân thủ quy định, hãy tự soát chu kỳ lưu trữ.
 

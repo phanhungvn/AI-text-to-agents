@@ -114,5 +114,5 @@ async def me(
         # Self-heal a missing CSRF cookie without issuing a new session.
         token = csrf_token_for(user.id)
     return {"user": user_view(user), "csrf_token": token,
-            "limits": await effective_limits(db)}
+            "limits": await effective_limits(db, user)}
 

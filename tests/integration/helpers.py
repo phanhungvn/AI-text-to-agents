@@ -78,7 +78,13 @@ def meta_of(root, session_id: str) -> dict[str, Any]:
 
 
 def workspace_exists(root, session_id: str) -> bool:
-    return (root / session_id).exists()
+    """True while any host-side trace of the session is left on disk.
+
+    The manager keeps its `<id>.meta.json` beside the tree, not inside it, so a
+    teardown that only removed the directory used to leave the record behind.
+    """
+    return ((root / session_id).exists()
+            or (root / f"{session_id}.meta.json").exists())
 
 
 def contains_vietnamese(text: str) -> bool:

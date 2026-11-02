@@ -33,6 +33,9 @@ export interface Limits {
   max_concurrent_sandboxes?: number;
   max_upload_mb?: number;
   session_ttl_hours?: number;
+  max_sessions?: number;
+  messages_per_hour?: number;
+  monthly_tokens?: number;
   [key: string]: number | string | boolean | null | undefined;
 }
 
@@ -196,6 +199,9 @@ export interface FinalEvent {
   text: string;
   artifacts?: Artifact[];
   steps?: number;
+  model?: string;
+  tokens?: number;
+  tokens_estimated?: boolean;
 }
 export interface StreamErrorEvent {
   type: "error";
@@ -227,11 +233,15 @@ export interface ServiceStatus {
   status: string;
 }
 
+/** Audit details are stored as a JSON object; the admin API returns it unchanged. */
+export type AuditDetail = Record<string, unknown> | string;
+
 export interface SecurityEvent {
   id: string;
   kind: string;
-  user_email?: string;
-  detail?: string;
+  user_id?: string | null;
+  session_id?: string | null;
+  detail?: AuditDetail;
   created_at?: string;
 }
 
@@ -252,12 +262,20 @@ export interface AdminOverview {
   error_rate: number;
   tool_calls_total: number;
   denied_calls_total: number;
+  tokens_today?: number;
+  plans_active?: number;
+  models_active?: number;
+  sandbox?: { runtime?: string; runtime_available?: boolean; cap?: number };
+  limits?: Limits;
+  ai?: Record<string, unknown>;
   host: {
-    cpu_pct?: number;
+    cpu_count?: number;
     mem_used_mb?: number;
     mem_total_mb?: number;
+    mem_available_mb?: number;
     disk_used_gb?: number;
     disk_total_gb?: number;
+    disk_free_gb?: number;
   };
   services: ServiceStatus[];
   security_events: SecurityEvent[];
@@ -271,23 +289,268 @@ export interface AdminUser {
   role?: Role;
   is_active?: boolean;
   created_at?: string;
-  last_used_at?: string | null;
+  plan_id?: string | null;
+  plan_name?: string;
+  sessions?: number;
   sessions_active?: number;
+  month_tokens?: number;
   quota?: QuotaPatch;
   [key: string]: unknown;
 }
 
 export interface AdminSessionRow extends SessionInfo {
-  user_email?: string;
+  owner_email?: string;
+  has_sandbox?: boolean;
 }
 
 export interface AuditEvent {
   id: string;
   kind: string;
   user_email?: string;
-  detail?: string;
+  detail?: AuditDetail;
   created_at?: string;
+  session_id?: string | null;
+  ip?: string;
   [key: string]: unknown;
+}
+
+/* One row of `/api/admin/stats.series` — a fixed calendar day, traffic or not. */
+export interface StatDay {
+  day: string;
+  sessions: number;
+  messages: number;
+  user_messages: number;
+  tool_calls: number;
+  denials: number;
+  errors: number;
+  tokens: number;
+}
+
+export interface AdminStats {
+  days: number;
+  since: string;
+  series: StatDay[];
+  totals: {
+    sessions: number;
+    messages: number;
+    user_messages: number;
+    tool_calls: number;
+    denials: number;
+    errors: number;
+    tokens: number;
+  };
+  top_tools: Array<{ tool: string; calls: number; denied: number }>;
+  top_users: Array<{ user_id: string; email: string; tokens: number }>;
+}
+
+export interface AdminMetrics {
+  ok: boolean;
+  error?: string;
+  cpu?: { percent: number; cores: number; load_1m: number };
+  memory?: { total_mb: number; available_mb: number; used_mb: number; percent: number };
+  disk?: { total_gb: number; used_gb: number; free_gb: number };
+  sandboxes?: {
+    running: number;
+    total: number;
+    cap: number;
+    runtime: string;
+    runtime_available: boolean;
+  };
+  services?: ServiceStatus[];
+}
+
+/** One line from the log ring in Redis — the shape `/api/admin/logs` returns. */
+export interface LogLine {
+  t: string;
+  lv: string;
+  proc: string;
+  src: string;
+  msg: string;
+}
+
+export const LOG_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
+/** A limit the dashboard can edit, with the range the backend enforces. */
+export interface LimitSchemaItem {
+  key: string;
+  label: string;
+  min: number;
+  max: number;
+  sandbox: boolean;
+  unit?: string;
+}
+
+export interface LimitsResponse {
+  limits: Limits;
+  platform: Limits;
+  schema: LimitSchemaItem[];
+}
+
+export interface Plan {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  period: "day" | "week" | "month" | "year" | string;
+  period_label: string;
+  price: number;
+  limits: Limits;
+  is_active: boolean;
+  created_at?: string;
+  users?: number;
+}
+
+export interface PlanPayload {
+  code?: string;
+  name?: string;
+  description?: string;
+  period?: string;
+  price?: number;
+  limits?: Limits;
+  is_active?: boolean;
+}
+
+export interface PeriodOption {
+  value: string;
+  label: string;
+}
+
+export interface PlansResponse {
+  plans: Plan[];
+  periods: PeriodOption[];
+  limit_schema: LimitSchemaItem[];
+}
+
+export interface Coupon {
+  id: string;
+  code: string;
+  kind: "percent" | "amount" | string;
+  value: number;
+  plan_id: string | null;
+  plan_code?: string;
+  min_amount: number;
+  max_uses: number;
+  used_count: number;
+  starts_at: string;
+  ends_at: string;
+  is_active: boolean;
+  note: string;
+  created_at?: string;
+}
+
+export interface CouponPayload {
+  code?: string;
+  kind?: string;
+  value?: number;
+  plan_id?: string | null;
+  min_amount?: number;
+  max_uses?: number;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  is_active?: boolean;
+  note?: string;
+}
+
+export interface CouponPlanOption {
+  id: string;
+  code: string;
+  name: string;
+  price: number;
+}
+
+export interface CouponsResponse {
+  coupons: Coupon[];
+  plans: CouponPlanOption[];
+  kinds: string[];
+}
+
+export interface CouponQuote {
+  plan: Plan;
+  coupon: Coupon | null;
+  discount: number;
+  final_price: number;
+  reason: string;
+}
+
+export interface SiteLink {
+  label: string;
+  href: string;
+}
+
+export interface SiteSettings {
+  site_title: string;
+  site_tagline: string;
+  announcement_enabled: boolean;
+  announcement_text: string;
+  announcement_level: "info" | "warning" | "success" | string;
+  announcement_dismiss_hours: number;
+  footer_text: string;
+  footer_links: SiteLink[];
+  support_email: string;
+  theme_default: "light" | "dark" | "system" | string;
+  updated_at?: string;
+}
+
+/** A model row as the admin sees it. `key_present` only — the key is write-only. */
+export interface AdminModel {
+  id: string;
+  name: string;
+  model: string;
+  base_url: string;
+  tier: string;
+  tier_label: string;
+  max_tokens: number;
+  temperature: number;
+  json_mode: boolean;
+  is_default: boolean;
+  is_active: boolean;
+  note: string;
+  key_present: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ModelPayload {
+  name?: string;
+  model?: string;
+  base_url?: string;
+  tier?: string;
+  max_tokens?: number;
+  temperature?: number;
+  json_mode?: boolean;
+  is_default?: boolean;
+  is_active?: boolean;
+  note?: string;
+  api_key?: string;
+}
+
+export interface TierOption {
+  value: string;
+  label: string;
+}
+
+export interface AdminModelsResponse {
+  models: AdminModel[];
+  tiers: TierOption[];
+  global: Record<string, unknown>;
+}
+
+/** The picker list: names and tiers only — no endpoint, no key. */
+export interface ChatModel {
+  id: string;
+  name: string;
+  tier: string;
+  tier_label: string;
+  is_default: boolean;
+  note: string;
+}
+
+export interface ModelTestResult {
+  ok: boolean;
+  latency_ms?: number;
+  reply?: string;
+  message?: string;
 }
 
 /* ------------------------------------------------------------------ errors */
@@ -304,6 +567,8 @@ export type ErrorCode =
   | "policy_denied"
   | "rate_limited"
   | "capacity_full"
+  | "token_budget_exceeded"
+  | "session_limit_reached"
   | "ai_unavailable"
   | "network_error"
   | "invalid_response"
@@ -611,13 +876,34 @@ export async function listAdminUsers(): Promise<AdminUser[]> {
   return pickList<AdminUser>(body, ["users", "items"]);
 }
 
-export async function patchAdminUser(
-  id: string,
-  patch: { is_active?: boolean; role?: Role; quota?: QuotaPatch },
-): Promise<AdminUser> {
+export interface UserPatch {
+  is_active?: boolean;
+  role?: Role;
+  quota?: QuotaPatch;
+  plan_id?: string | null;
+  password?: string;
+}
+
+export async function patchAdminUser(id: string, patch: UserPatch): Promise<AdminUser> {
   const body = await request<unknown>(`/api/admin/users/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(patch),
+  });
+  return pickObject(body, "user") as unknown as AdminUser;
+}
+
+export interface NewUser {
+  email: string;
+  password: string;
+  role?: Role;
+  name?: string;
+  plan_id?: string;
+}
+
+export async function createAdminUser(input: NewUser): Promise<AdminUser> {
+  const body = await request<unknown>("/api/admin/users", {
+    method: "POST",
+    body: JSON.stringify(input),
   });
   return pickObject(body, "user") as unknown as AdminUser;
 }
@@ -636,17 +922,163 @@ export function closeAdminSession(id: string): Promise<{ ok: boolean }> {
   });
 }
 
-export async function getAdminLimits(): Promise<Limits> {
+export async function getAdminLimits(): Promise<LimitsResponse> {
   const body = await request<unknown>("/api/admin/limits");
-  return pickObject(body, "limits") as unknown as Limits;
+  const obj = isJsonObject(body) ? body : {};
+  return {
+    limits: pickObject(body, "limits") as unknown as Limits,
+    platform: pickObject(body, "platform") as unknown as Limits,
+    schema: pickList<LimitSchemaItem>(obj, ["schema"]),
+  };
 }
 
+/** Only the keys actually edited are sent; the backend keeps the rest stored. */
 export async function putAdminLimits(limits: Limits): Promise<Limits> {
   const body = await request<unknown>("/api/admin/limits", {
     method: "PUT",
     body: JSON.stringify(limits),
   });
   return pickObject(body, "limits") as unknown as Limits;
+}
+
+export function getAdminStats(days = 14): Promise<AdminStats> {
+  return request<AdminStats>(`/api/admin/stats${toQuery({ days })}`);
+}
+
+export function getAdminMetrics(): Promise<AdminMetrics> {
+  return request<AdminMetrics>("/api/admin/metrics");
+}
+
+export async function getAdminLogs(params: { limit?: number; level?: string } = {}): Promise<LogLine[]> {
+  const body = await request<unknown>(`/api/admin/logs${toQuery(params)}`);
+  return pickList<LogLine>(body, ["lines"]);
+}
+
+/** EventSource URL for the live terminal: the route authenticates with the session cookie. */
+export function adminLogStreamUrl(level = ""): string {
+  return `/api/admin/logs/stream${toQuery({ level })}`;
+}
+
+/* packages, coupons, site copy, model catalogue */
+
+export async function listPlans(): Promise<PlansResponse> {
+  const body = await request<unknown>("/api/admin/plans");
+  const obj = isJsonObject(body) ? body : {};
+  return {
+    plans: pickList<Plan>(obj, ["plans"]),
+    periods: pickList<PeriodOption>(obj, ["periods"]),
+    limit_schema: pickList<LimitSchemaItem>(obj, ["limit_schema"]),
+  };
+}
+
+export function createPlan(payload: PlanPayload): Promise<Plan> {
+  return request<unknown>("/api/admin/plans", { method: "POST", body: JSON.stringify(payload) }).then(
+    (body) => pickObject(body, "plan") as unknown as Plan,
+  );
+}
+
+export function updatePlan(id: string, payload: PlanPayload): Promise<Plan> {
+  return request<unknown>(`/api/admin/plans/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  }).then((body) => pickObject(body, "plan") as unknown as Plan);
+}
+
+export function deletePlan(id: string): Promise<{ ok: boolean }> {
+  return request(`/api/admin/plans/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function listCoupons(): Promise<CouponsResponse> {
+  const body = await request<unknown>("/api/admin/coupons");
+  const obj = isJsonObject(body) ? body : {};
+  return {
+    coupons: pickList<Coupon>(obj, ["coupons"]),
+    plans: pickList<CouponPlanOption>(obj, ["plans"]),
+    kinds: pickList<string>(obj, ["kinds"]),
+  };
+}
+
+export function createCoupon(payload: CouponPayload): Promise<Coupon> {
+  return request<unknown>("/api/admin/coupons", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }).then((body) => pickObject(body, "coupon") as unknown as Coupon);
+}
+
+export function updateCoupon(id: string, payload: CouponPayload): Promise<Coupon> {
+  return request<unknown>(`/api/admin/coupons/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  }).then((body) => pickObject(body, "coupon") as unknown as Coupon);
+}
+
+export function deleteCoupon(id: string): Promise<{ ok: boolean }> {
+  return request(`/api/admin/coupons/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export function quoteCoupon(planCode: string, couponCode: string): Promise<CouponQuote> {
+  return request<CouponQuote>("/api/admin/coupons/quote", {
+    method: "POST",
+    body: JSON.stringify({ plan_code: planCode, coupon_code: couponCode }),
+  });
+}
+
+export function getAdminSite(): Promise<SiteSettings> {
+  return request<unknown>("/api/admin/site").then(
+    (body) => pickObject(body, "site") as unknown as SiteSettings,
+  );
+}
+
+export function putAdminSite(patch: Partial<SiteSettings>): Promise<SiteSettings> {
+  return request<unknown>("/api/admin/site", { method: "PUT", body: JSON.stringify(patch) }).then(
+    (body) => pickObject(body, "site") as unknown as SiteSettings,
+  );
+}
+
+/** Public copy — no login, so the login page can show the title and banner. */
+export function getSite(): Promise<SiteSettings> {
+  return request<SiteSettings>("/api/site");
+}
+
+export async function listAdminModels(): Promise<AdminModelsResponse> {
+  const body = await request<unknown>("/api/admin/models");
+  const obj = isJsonObject(body) ? body : {};
+  return {
+    models: pickList<AdminModel>(obj, ["models"]),
+    tiers: pickList<TierOption>(obj, ["tiers"]),
+    global: pickObject(obj, "global") as Record<string, unknown>,
+  };
+}
+
+export function createAdminModel(payload: ModelPayload): Promise<AdminModel> {
+  return request<unknown>("/api/admin/models", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }).then((body) => pickObject(body, "model") as unknown as AdminModel);
+}
+
+export function updateAdminModel(id: string, payload: ModelPayload): Promise<AdminModel> {
+  return request<unknown>(`/api/admin/models/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  }).then((body) => pickObject(body, "model") as unknown as AdminModel);
+}
+
+export function deleteAdminModel(id: string): Promise<{ ok: boolean }> {
+  return request(`/api/admin/models/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export function testAdminModel(id: string): Promise<ModelTestResult> {
+  return request<ModelTestResult>(`/api/admin/models/${encodeURIComponent(id)}/test`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+/** What the chat model picker shows any signed-in user. */
+export async function listChatModels(): Promise<ChatModel[]> {
+  const body = await request<unknown>("/api/models");
+  return pickList<ChatModel>(body, ["models"]);
 }
 
 /** AI provider settings. The API key is write-only — the server never returns it. */
@@ -720,6 +1152,7 @@ export async function streamMessage(
   content: string,
   handlers: StreamHandlers,
   signal?: AbortSignal,
+  modelId = "",
 ): Promise<void> {
   const token = csrfHeaderValue();
   const headers: Record<string, string> = {

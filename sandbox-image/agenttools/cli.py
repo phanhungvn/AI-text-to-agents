@@ -103,6 +103,237 @@ def ensure_quota(extra_bytes: int = 0) -> None:
 
 
 # ------------------------------------------------------------------ content
+# ---------------------------------------------------------------- formulas
+# A worksheet full of `\$x^2 - 3x + 2 = 0\$` reads as noise in Word. The document
+# tools therefore render every LaTeX fragment to a cropped transparent PNG with
+# matplotlib's mathtext and place it inline, so the file a teacher opens shows real
+# fractions, roots and subscripts. mathtext has no environments, so what it refuses
+# (a piecewise definition, a matrix) is re-read as plain unicode instead of being
+# handed over as source code.
+_MATH_PAT = re.compile(
+    r"\$\$(?P<block1>[^$]+?)\$\$"
+    r"|\\\[(?P<block2>.+?)\\\]"
+    r"|\$(?P<inl1>[^$\n]+?)\$"
+    r"|\\\((?P<inl2>[^()\n]+?)\\\)"
+)
+_MATH_DIR = Path(os.environ.get("MATH_CACHE_DIR", "/tmp/math-formulas"))
+DPI = 300
+
+
+def _looks_like_math(body: str) -> bool:
+    """Accept a `$...$` pair only when it is written like a formula.
+
+    The delimiter-adjacent whitespace rule is the one KaTeX and pandoc use, and it is
+    what keeps "Giá $100 và $200" as money instead of turning " và " into an image.
+    """
+    return bool(body) and body == body.strip() and len(body) <= 200
+
+
+def math_parts(text: str) -> list[tuple[str, str, bool]]:
+    """Split one line into ("text", chunk, False) and ("math", latex, is_block) pieces."""
+    parts: list[tuple[str, str, bool]] = []
+    cursor = 0
+    for match in _MATH_PAT.finditer(text):
+        body = next((group for name in ("block1", "block2", "inl1", "inl2")
+                     if (group := match.group(name)) is not None), "")
+        is_block = match.group("block1") is not None or match.group("block2") is not None
+        if not _looks_like_math(body):
+            continue
+        if match.start() > cursor:
+            parts.append(("text", text[cursor:match.start()], False))
+        parts.append(("math", body.strip(), is_block))
+        cursor = match.end()
+    if not parts:
+        return [("text", text, False)] if text else []
+    if cursor < len(text):
+        parts.append(("text", text[cursor:], False))
+    return parts
+
+
+def _math_fixups(latex: str) -> str:
+    """Spell the aliases LaTeX allows the way mathtext demands."""
+    out = latex
+    for short, full in (("le", "leq"), ("ge", "geq"), ("ne", "neq"), ("land", "wedge"),
+                        ("lor", "vee"), ("rightarrow", "to"), ("gets", "leftarrow")):
+        out = re.sub(rf"\\{short}(?![A-Za-z])", rf"\\{full}", out)
+    return out
+
+
+# mathtext has no environments, so a piecewise definition or a matrix cannot be drawn.
+# Those still must not reach the teacher as raw LaTeX, so they are re-read as unicode.
+_MATH_SYMBOLS = {
+    "\\leq": "≤", "\\le": "≤", "\\geq": "≥", "\\ge": "≥", "\\neq": "≠", "\\ne": "≠",
+    "\\in": "∈", "\\notin": "∉", "\\subset": "⊂", "\\subseteq": "⊆", "\\cup": "∪",
+    "\\cap": "∩", "\\setminus": "\\", "\\emptyset": "∅", "\\varnothing": "∅",
+    "\\wedge": "∧", "\\land": "∧", "\\vee": "∨", "\\lor": "∨", "\\neg": "¬",
+    "\\forall": "∀", "\\exists": "∃", "\\Rightarrow": "⇒", "\\Leftrightarrow": "⇔",
+    "\\to": "→", "\\rightarrow": "→", "\\cdot": "·", "\\times": "×", "\\div": "÷",
+    "\\pm": "±", "\\approx": "≈", "\\equiv": "≡", "\\infty": "∞", "\\partial": "∂",
+    "\\alpha": "α", "\\beta": "β", "\\gamma": "γ", "\\delta": "δ", "\\lambda": "λ",
+    "\\mu": "μ", "\\pi": "π", "\\sigma": "σ", "\\tau": "τ", "\\theta": "θ",
+    "\\omega": "ω", "\\phi": "φ", "\\circ": "°", "\\degree": "°", "\\%": "%",
+    "\\mid": "|", "\\vert": "|", "\\perp": "⊥", "\\angle": "∠", "\\triangle": "△",
+    "\\overrightarrow": "", "\\overline": "",
+    "\\sqrt": "√", "\\sum": "Σ", "\\prod": "Π", "\\int": "∫", "\\lim": "lim",
+    "\\mathbb{R}": "ℝ", "\\mathbb{N}": "ℕ", "\\mathbb{Z}": "ℤ", "\\mathbb{Q}": "ℚ",
+    "\\mathbb{C}": "ℂ",
+}
+_SUPERSCRIPTS = {"0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶",
+                 "7": "⁷", "8": "⁸", "9": "⁹", "-": "⁻", "+": "⁺", "n": "ⁿ"}
+_SUBSCRIPTS = {"0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆",
+               "7": "₇", "8": "₈", "9": "₉", "-": "₋", "+": "₊"}
+
+
+def _math_braces(text: str) -> str:
+    """Replace one `{...}` group after a command with the group itself."""
+    return re.sub(r"\{([^{}]*)\}", r"\1", text)
+
+
+def math_plain(latex: str) -> str:
+    """Read an undrawable formula as plain unicode text, never as raw LaTeX."""
+    out = latex.replace(r"\{", "\u0001").replace(r"\}", "\u0002")
+    out = re.sub(r"\\(begin|end)\{[^{}]*\}", "", out)
+    out = re.sub(r"\\(left|right|displaystyle|,|;|:|!)(?![A-Za-z])", "", out)
+    for _ in range(3):  # three passes so \frac{\sqrt{a}}{b} unwraps inner first
+        out = re.sub(r"\\sqrt\[([^\]]*)\]\{([^{}]*)\}", r"\1√(\2)", out)
+        out = re.sub(r"\\sqrt\{([^{}]*)\}", r"√(\1)", out)
+        out = re.sub(r"\\frac\{([^{}]*)\}\{([^{}]*)\}", r"(\1)/(\2)", out)
+        out = re.sub(r"\\binom\{([^{}]*)\}\{([^{}]*)\}", r"C(\1, \2)", out)
+        out = re.sub(r"\\(text|mathrm|mathbf|boldsymbol|mathit)\{([^{}]*)\}", r"\2", out)
+    # Longest command first: `\in` would otherwise eat the head of `\infty`.
+    for command in sorted(_MATH_SYMBOLS, key=len, reverse=True):
+        out = out.replace(command, _MATH_SYMBOLS[command])
+    out = _math_braces(out)
+    out = out.replace("\\\\", "; ").replace("&", " | ").replace("$", "")
+    out = out.replace("\u0001", "{").replace("\u0002", "}")
+
+    def script(match: re.Match) -> str:
+        table = _SUPERSCRIPTS if match.group(1) == "^" else _SUBSCRIPTS
+        body = match.group(2) if match.group(2) is not None else match.group(3)
+        return "".join(table.get(char, char) for char in (body or ""))
+
+    out = re.sub(r"([\^_])(?:\{([^{}]*)\}|(\S))", script, out)
+    return out.strip()
+
+
+def math_render(latex: str, is_block: bool) -> tuple[Path | None, str | None]:
+    """Return (image, plain text) — whichever of the two this formula can become."""
+    import hashlib
+
+    for candidate in (latex, _math_fixups(latex)):
+        key = hashlib.sha1(f"{is_block}|{candidate}".encode("utf-8")).hexdigest()[:20]
+        target = _MATH_DIR / f"{key}.png"
+        if target.exists() and target.stat().st_size > 0:
+            return target, None
+        if _draw_math(candidate, target, is_block):
+            return target, None
+    return None, math_plain(latex)
+
+
+def _draw_math(latex: str, target: Path, is_block: bool) -> bool:
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        _MATH_DIR.mkdir(parents=True, exist_ok=True)
+        stale = sorted(_MATH_DIR.glob("*.png"), key=lambda path: path.stat().st_mtime)
+        if len(stale) > 400:  # a long session must not fill /tmp with old formulas
+            for old in stale[: len(stale) - 300]:
+                old.unlink(missing_ok=True)
+        fig = plt.figure(figsize=(0.1, 0.1))
+        fig.text(0, 0, f"${latex}$", fontsize=20 if is_block else 16)
+        fig.savefig(target, dpi=DPI, transparent=True, bbox_inches="tight",
+                    pad_inches=0.03)
+        plt.close(fig)
+        return target.exists() and target.stat().st_size > 0
+    except Exception:  # noqa: BLE001 - mathtext rejects what it cannot draw
+        target.unlink(missing_ok=True)
+        return False
+
+
+def _math_size(path: Path, is_block: bool) -> tuple[float, float]:
+    """Natural size of the rendered formula in inches, scaled to sit on a text line."""
+    from PIL import Image
+
+    with Image.open(path) as image:
+        width_px, height_px = image.size
+    scale = 1.0 if is_block else 0.8
+    return width_px / DPI * scale, height_px / DPI * scale
+
+
+_BOLD_PAT = re.compile(r"\*\*([^*\n]+?)\*\*")
+
+
+def rich_parts(text: str) -> list[tuple[str, str, bool]]:
+    """math_parts, then `**bold**` inside the plain pieces."""
+    out: list[tuple[str, str, bool]] = []
+    for kind, body, is_block in math_parts(text):
+        if kind != "text":
+            out.append((kind, body, is_block))
+            continue
+        cursor = 0
+        for match in _BOLD_PAT.finditer(body):
+            if match.start() > cursor:
+                out.append(("text", body[cursor:match.start()], False))
+            out.append(("bold", match.group(1), False))
+            cursor = match.end()
+        if cursor < len(body):
+            out.append(("text", body[cursor:], False))
+    return out
+
+
+def _docx_rich(paragraph: Any, text: str, size_pt: float) -> None:
+    from docx.shared import Inches, Pt
+
+    for kind, body, is_block in rich_parts(text):
+        if kind == "text":
+            run = paragraph.add_run(body)
+            run.font.size = Pt(size_pt)
+            continue
+        if kind == "bold":
+            run = paragraph.add_run(body)
+            run.bold = True
+            run.font.size = Pt(size_pt)
+            continue
+        png, plain = math_render(body, is_block)
+        if png is not None:
+            width, height = _math_size(png, is_block)
+            run = paragraph.add_run()
+            if width > 6.2:  # a wide formula scales to the text column, not the page
+                run.add_picture(str(png), width=Inches(6.2))
+            else:
+                run.add_picture(str(png), height=Inches(height))
+        else:
+            run = paragraph.add_run(plain or body)
+            run.italic = True
+            run.font.size = Pt(size_pt)
+
+
+def _pdf_rich(text: str) -> str:
+    """ReportLab markup: escaped words plus <img> for each rendered formula."""
+    out: list[str] = []
+    for kind, body, is_block in rich_parts(text):
+        if kind == "text":
+            out.append(_esc(body))
+            continue
+        if kind == "bold":
+            out.append(f"<b>{_esc(body)}</b>")
+            continue
+        png, plain = math_render(body, is_block)
+        if png is None:
+            out.append(f"<i>{_esc(plain or body)}</i>")
+            continue
+        width, height = _math_size(png, is_block)
+        points_w, points_h = width * 72, height * 72
+        if points_w > 440:  # A4 text column at 2 cm margins
+            points_h = points_h * 440 / points_w
+            points_w = 440
+        out.append(f'<img src="{png}" width="{points_w:.1f}" height="{points_h:.1f}"/>')
+    return "".join(out)
+
+
 def blocks(content: str) -> list[tuple[str, str]]:
     parsed: list[tuple[str, str]] = []
     for line in content.replace("\r\n", "\n").split("\n"):
@@ -135,7 +366,6 @@ def _unique_docx(path: Path) -> Path:
 # ---------------------------------------------------------------- documents
 def create_word(args: dict[str, Any]) -> dict[str, Any]:
     from docx import Document
-    from docx.shared import Pt
 
     target = _unique_docx(output_path(args))
     if target.suffix.lower() != ".docx":
@@ -144,20 +374,18 @@ def create_word(args: dict[str, Any]) -> dict[str, Any]:
     if args.get("title"):
         doc.add_heading(args["title"], level=0)
     for kind, text in blocks(args["content"]):
-        if kind == "h1":
-            doc.add_heading(text, level=1)
-        elif kind == "h2":
-            doc.add_heading(text, level=2)
-        elif kind == "h3":
-            doc.add_heading(text, level=3)
+        if kind in {"h1", "h2", "h3"}:
+            heading = doc.add_heading("", level=int(kind[1]))
+            _docx_rich(heading, text, 14)
         elif kind == "bullet":
-            doc.add_paragraph(text, style="List Bullet")
+            bullet = doc.add_paragraph(style="List Bullet")
+            _docx_rich(bullet, text, 12)
         elif kind == "number":
-            doc.add_paragraph(text, style="List Number")
+            numbered = doc.add_paragraph(style="List Number")
+            _docx_rich(numbered, text, 12)
         else:
             para = doc.add_paragraph()
-            run = para.add_run(text)
-            run.font.size = Pt(12)
+            _docx_rich(para, text, 12)
     doc.save(target)
     return {"ok": True, "message": f"Đã tạo {rel(target)}.", "artifacts": [rel(target)]}
 
@@ -185,13 +413,17 @@ def edit_word(args: dict[str, Any]) -> dict[str, Any]:
     for text in args.get("append_paragraphs") or []:
         stripped = text.strip()
         if stripped.startswith("## "):
-            doc.add_heading(stripped[3:], level=2)
+            para = doc.add_heading("", level=2)
+            _docx_rich(para, stripped[3:], 14)
         elif stripped.startswith("# "):
-            doc.add_heading(stripped[2:], level=1)
+            para = doc.add_heading("", level=1)
+            _docx_rich(para, stripped[2:], 14)
         elif re.match(r"^[-*•] ", stripped):
-            doc.add_paragraph(stripped[2:], style="List Bullet")
+            para = doc.add_paragraph(style="List Bullet")
+            _docx_rich(para, stripped[2:], 12)
         else:
-            doc.add_paragraph(stripped)
+            para = doc.add_paragraph()
+            _docx_rich(para, stripped, 12)
         changed += 1
     if changed == 0:
         raise ToolError("Không có nội dung nào khớp để sửa.")
@@ -236,7 +468,7 @@ def create_pdf(args: dict[str, Any]) -> dict[str, Any]:
     if args.get("title"):
         story.append(Paragraph(_esc(args["title"]), title_style))
     for kind, text in blocks(args["content"]):
-        safe = _esc(text)
+        safe = _pdf_rich(text)
         if kind in {"h1", "h2", "h3"}:
             story.append(Paragraph(safe, heading))
         elif kind == "bullet":

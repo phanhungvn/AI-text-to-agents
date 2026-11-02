@@ -16,6 +16,7 @@ import redis.asyncio as aioredis
 import httpx
 from sqlalchemy import delete, select
 
+from app import logs as app_logs
 from app.config import settings
 from app.db import SessionLocal
 from app.models import AuditEvent, ChatSession, CleanupRun, JobRecord, ToolRun, utcnow
@@ -97,6 +98,10 @@ async def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
     redis = aioredis.from_url(settings.redis_url, decode_responses=True)
+    # The worker's own lines belong in the admin log terminal too; it is the process that
+    # actually destroys expired sessions, so "did the 24 h promise hold?" is answered here.
+    app_logs.install("worker")
+    pump = asyncio.create_task(app_logs.pump(redis))
     http = httpx.AsyncClient(timeout=60)
     sandbox = SandboxClient(settings.sandbox_manager_url, settings.sandbox_manager_token, http)
 
@@ -138,6 +143,7 @@ async def main() -> None:
         except asyncio.TimeoutError:
             continue
 
+    pump.cancel()
     await http.aclose()
     await redis.aclose()
 

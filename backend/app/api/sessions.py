@@ -65,17 +65,18 @@ async def create_session(
     user: Annotated[User, Depends(csrf_protect)],
     db: DB,
 ) -> dict[str, Any]:
-    limits = await effective_limits(db)
+    limits = await effective_limits(db, user)
     active = int(await db.scalar(
         select(func.count(ChatSession.id)).where(ChatSession.owner_id == user.id,
                                                  ChatSession.status == "ACTIVE",
                                                  ChatSession.expires_at > utcnow())
     ) or 0)
-    per_user_cap = int(user.quota.get("max_sessions", 20)) if user.quota else 20
+    per_user_cap = int(limits["max_sessions"])
     if active >= per_user_cap:
         raise HTTPException(status_code=503, detail={
-            "code": "capacity_full",
-            "message": f"Bạn đã có {active} phiên đang hoạt động. Hãy đóng bớt phiên cũ."})
+            "code": "capacity_full", "cap": per_user_cap, "active": active,
+            "message": f"Bạn đã có {active} đoạn chat đang mở (giới hạn {per_user_cap}). "
+                       "Hãy đóng bớt đoạn chat cũ."})
 
     session = await lifecycle.create_session(db, user, body.title.strip() or "Cuộc trò chuyện mới",
                                              int(limits["session_ttl_hours"]))
@@ -97,7 +98,7 @@ async def get_session(session_id: str, user: Annotated[User, Depends(current_use
         select(Message).where(Message.session_id == session.id).order_by(Message.created_at)
     ))
     stats = await sandbox.stats(session.id) if session.sandbox_id else {"state": "none"}
-    limits = await effective_limits(db)
+    limits = await effective_limits(db, user)
     runs = list(await db.scalars(
         select(ToolRun).where(ToolRun.session_id == session.id).order_by(ToolRun.created_at)
     ))
@@ -137,7 +138,7 @@ async def sandbox_status(session_id: str, user: Annotated[User, Depends(current_
                          sandbox: Annotated[SandboxClient, Depends(get_sandbox)]) -> dict[str, Any]:
     session = await _owned(session_id, user, db)
     stats = await sandbox.stats(session.id) if session.sandbox_id else {"state": "none"}
-    limits = await effective_limits(db)
+    limits = await effective_limits(db, user)
     return {
         "state": stats.get("state", "none"),
         "limits": _client_limits(limits),

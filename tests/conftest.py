@@ -121,6 +121,33 @@ def _fresh_login_budget():
     yield
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _release_suite_sandboxes():
+    """Sweep the suite account's own sessions when the run ends.
+
+    A test can fail before it reaches its cleanup, and the container it had started
+    then keeps holding one of the machine's global sandbox slots for a full 24 h TTL.
+    The next run reports capacity_full on tests that never touched it. Only the suite's
+    own account is swept, so a developer's real sessions are left alone.
+    """
+    yield
+
+    async def sweep() -> None:
+        studio = await login(ADMIN_EMAIL, ADMIN_PASSWORD)
+        try:
+            listed = await studio.client.get(f"{BASE_URL}/api/sessions")
+            if listed.status_code == 200:
+                for item in listed.json().get("sessions", []):
+                    await studio.delete_session(item["id"])
+        finally:
+            await studio.close()
+
+    try:
+        asyncio.run(sweep())
+    except Exception:  # noqa: BLE001 - the TTL worker still collects what we missed
+        pass
+
+
 async def _sign_in(client: httpx.AsyncClient, email: str, password: str) -> dict[str, str]:
     """Log in, waiting out one throttle window when the account is rate limited.
 
@@ -248,7 +275,34 @@ async def make_user(admin: Studio, direct_db):
     try:
         yield _make
     finally:
+        # Release the sandboxes through the API before dropping the account: the Core
+        # delete below removes the database rows by FK cascade, but nothing there tells
+        # the Sandbox Manager, so every container the throwaway user had started would
+        # keep holding one of the machine's global sandbox slots until its 24 h TTL.
+        # That is how one run starves the next one of capacity.
+        async def release(studio: Studio) -> None:
+            listed = await studio.client.get(f"{BASE_URL}/api/sessions")
+            if listed.status_code == 200:
+                for item in listed.json().get("sessions", []):
+                    await studio.delete_session(item["id"])
+
         for studio in created:
+            try:
+                await release(studio)
+            except (RuntimeError, httpx.HTTPError, AssertionError):  # noqa: BLE001
+                # Some tests sign their throwaway user out or close the client on
+                # purpose. Sign in again just to hand the sandboxes back. A closed
+                # httpx client raises the plain builtin RuntimeError — `httpx.RuntimeError`
+                # does not exist, and naming it turns this handler into a teardown error
+                # that hides the sandbox the run still owes the machine.
+                try:
+                    retry = await login(studio.email, studio.password, fresh=True)
+                    try:
+                        await release(retry)
+                    finally:
+                        await retry.close()
+                except Exception:  # noqa: BLE001 - the TTL worker still collects it
+                    pass
             await studio.close()
         # Throwaway accounts would otherwise pile up in the production database after
         # every run. A Core delete, not an ORM instance delete: the ORM only sees the

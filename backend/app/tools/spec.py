@@ -345,13 +345,15 @@ TOOL_SPECS: dict[str, ToolSpec] = {
     spec.name: spec
     for spec in [
         _spec("create_word", "documents",
-              "Tạo file Word .docx từ nội dung văn bản (hỗ trợ tiếng Việt).",
+              "Tạo file Word .docx từ nội dung văn bản (tiếng Việt, Markdown đơn giản, "
+              "công thức LaTeX trong $...$ tự render thành ảnh công thức).",
               CreateWordArgs, path_fields=("output",), writes=True),
         _spec("edit_word", "documents",
               "Sửa file .docx có sẵn: thay thế chuỗi hoặc thêm đoạn.",
               EditWordArgs, path_fields=("path", "output"), writes=True),
         _spec("create_pdf", "documents",
-              "Tạo PDF với font tiếng Việt từ nội dung văn bản.",
+              "Tạo PDF với font tiếng Việt từ nội dung văn bản; công thức LaTeX trong $...$ "
+              "tự render thành ảnh công thức.",
               CreatePdfArgs, path_fields=("output",), writes=True),
         _spec("convert_word_to_pdf", "documents",
               "Chuyển .docx sang .pdf.",
