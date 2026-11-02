@@ -98,6 +98,15 @@ class Orchestrator:
         challenged = 0
         final_text = ""
         artifacts: list[str] = []
+        produced: dict[str, dict[str, Any]] = {}
+
+        async def real_artifacts(claims: list[str]) -> list[dict[str, Any]]:
+            """Files this turn can actually stand behind: what tools wrote, plus what the
+            workspace confirms the model named."""
+            merged = dict(produced)
+            for item in await self._executor.describe(session, claims):
+                merged[item["rel_path"]] = item
+            return [merged[key] for key in sorted(merged)]
 
         while steps < int(self._limits["max_agent_steps"]):
             steps += 1
@@ -128,7 +137,7 @@ class Orchestrator:
             repairs = 0
             if parsed.kind == "final":
                 claims = list(dict.fromkeys(parsed.artifacts))
-                verified = await self._executor.describe(session, claims)
+                verified = await real_artifacts(claims)
                 if claims and not verified and executed == 0 and challenged < MAX_CHALLENGES:
                     challenged += 1
                     await audit.record(db, "artifacts_unverified", user_id=user_id,
@@ -142,7 +151,8 @@ class Orchestrator:
                 await emit("final", {"message_id": None, "text": final_text,
                                      "artifacts": verified,
                                      "steps": steps})
-                return TurnResult("final", final_text, [v["rel_path"] for v in verified], steps)
+                return TurnResult("final", final_text,
+                                  [v["rel_path"] for v in verified], steps)
 
             call = ToolCall(call_id=_call_id(parsed, steps), tool=parsed.tool,
                             arguments=parsed.arguments)
@@ -199,6 +209,9 @@ class Orchestrator:
                 cancelled=lambda: False,
             )
             executed += 1
+            for item in outcome.artifact_info:
+                if isinstance(item, dict) and item.get("rel_path"):
+                    produced[item["rel_path"]] = item
             observation = OBSERVATION_TEMPLATE + outcome.observation
             messages.extend(tool_message(_compact(raw), observation))
             used_calls[fingerprint] = outcome.observation[:4_000]
@@ -224,10 +237,11 @@ class Orchestrator:
 
         final_text = (f"Đã đạt giới hạn {self._limits['max_agent_steps']} bước cho một yêu cầu "
                       "mà chưa xong. Hãy thu hẹp yêu cầu hoặc gửi tiếp phần còn lại.")
+        verified = await real_artifacts(artifacts)
         await emit("final", {"message_id": None, "text": final_text,
-                             "artifacts": await self._executor.describe(session, artifacts),
+                             "artifacts": verified,
                              "steps": steps, "partial": True})
-        return TurnResult("max_steps", final_text, artifacts, steps)
+        return TurnResult("max_steps", final_text, [v["rel_path"] for v in verified], steps)
 
     # ------------------------------------------------------------------ helpers
     def _limits_view(self) -> dict[str, Any]:
