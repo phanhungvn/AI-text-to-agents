@@ -35,6 +35,16 @@ OBSERVATION_TEMPLATE = (
     "Hãy dựa vào nó để quyết định bước tiếp theo.\n"
 )
 
+# A model answer can claim files it never produced. The workspace listing is the only
+# evidence, so such an answer is bounced back once for a real tool call before the turn
+# is allowed to finish.
+CHALLENGE_INSTRUCTION = (
+    "Bạn vừa nói đã tạo file nhưng phiên làm việc không có file nào và bạn chưa gọi công "
+    "cụ nào. Không được mô tả công việc chưa làm. Hãy hoặc phát hành một TOOL_CALL thật để "
+    "tạo ra file đó, hoặc trả lời FINAL thừa nhận bạn chưa tạo được file."
+)
+MAX_CHALLENGES = 1
+
 
 @dataclass
 class TurnResult:
@@ -84,6 +94,8 @@ class Orchestrator:
         used_calls: dict[str, str] = {}
         repairs = 0
         steps = 0
+        executed = 0
+        challenged = 0
         final_text = ""
         artifacts: list[str] = []
 
@@ -115,12 +127,22 @@ class Orchestrator:
 
             repairs = 0
             if parsed.kind == "final":
+                claims = list(dict.fromkeys(parsed.artifacts))
+                verified = await self._executor.describe(session, claims)
+                if claims and not verified and executed == 0 and challenged < MAX_CHALLENGES:
+                    challenged += 1
+                    await audit.record(db, "artifacts_unverified", user_id=user_id,
+                                       session_id=session.id, ip=ip,
+                                       detail={"step": steps, "claimed": claims[:5]})
+                    messages.append({"role": "assistant", "content": _compact(raw)})
+                    messages.append({"role": "user", "content": CHALLENGE_INSTRUCTION})
+                    continue
                 final_text = clean_text(parsed.message, 40_000)
-                artifacts = list(dict.fromkeys(parsed.artifacts))
+                artifacts = claims
                 await emit("final", {"message_id": None, "text": final_text,
-                                     "artifacts": await self._executor.describe(session, artifacts),
+                                     "artifacts": verified,
                                      "steps": steps})
-                return TurnResult("final", final_text, artifacts, steps)
+                return TurnResult("final", final_text, [v["rel_path"] for v in verified], steps)
 
             call = ToolCall(call_id=_call_id(parsed, steps), tool=parsed.tool,
                             arguments=parsed.arguments)
@@ -176,6 +198,7 @@ class Orchestrator:
                 arguments=decision.normalized, step=steps, user_id=user_id, ip=ip,
                 cancelled=lambda: False,
             )
+            executed += 1
             observation = OBSERVATION_TEMPLATE + outcome.observation
             messages.extend(tool_message(_compact(raw), observation))
             used_calls[fingerprint] = outcome.observation[:4_000]

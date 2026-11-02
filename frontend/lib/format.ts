@@ -190,6 +190,7 @@ const AUDIT_KIND_LABELS: Record<string, string> = {
   admin_user_created: "Tạo tài khoản",
   admin_user_updated: "Cập nhật tài khoản",
   agent_stopped: "Dừng agent",
+  artifacts_unverified: "File báo cáo không tồn tại",
   ai_error: "Lỗi gọi AI",
   file_downloaded: "Tải file",
   file_read: "Đọc file",

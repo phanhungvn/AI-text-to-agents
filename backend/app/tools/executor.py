@@ -80,18 +80,24 @@ class ToolExecutor:
         await db.commit()
 
     async def describe(self, session: ChatSession, paths: list[str]) -> list[dict[str, Any]]:
-        """Size/mime metadata for artifact paths a run mentioned, for the UI and history."""
+        """Size/mime metadata for artifact paths a run mentioned, for the UI and history.
+
+        Only files the workspace really contains are returned. The model's claim is a
+        request, never evidence: an answer that names a file no tool produced must show
+        zero artefacts rather than a phantom download button.
+        """
         wanted = _artifact_paths(paths)
         if not wanted:
             return []
-        sizes: dict[str, dict[str, Any]] = {}
+        if not session.sandbox_id:
+            return []
         try:
             listing = await self._sandbox.listing(session.id)
-            sizes = {item["rel_path"]: item for item in listing.get("files", []) if "rel_path" in item}
         except SandboxError:
-            return [{"rel_path": rel, "size": 0, "mime": _mime(rel)} for rel in wanted]
+            return []
+        sizes = {item["rel_path"]: item for item in listing.get("files", []) if "rel_path" in item}
         return [{"rel_path": rel, "size": int((sizes.get(rel) or {}).get("size", 0)),
-                 "mime": _mime(rel)} for rel in wanted]
+                 "mime": _mime(rel)} for rel in wanted if rel in sizes]
 
     async def workspace_files(self, session: ChatSession) -> list[dict[str, Any]]:
         """Compact, host-path-free view of the session workspace for the model."""
