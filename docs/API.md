@@ -92,13 +92,32 @@ Không trả `sandbox_id`, uid hay đường dẫn host: người dùng chỉ c�
   "host": { "cpu_pct", "mem_used_mb", "mem_total_mb", "disk_used_gb", "disk_total_gb" },
   "services": [ { "name", "status" } ],
   "security_events": [ { "id", "kind", "user_email", "detail", "created_at" } ],
-  "cleanup_runs": [ { "id", "sessions_closed", "sandboxes_destroyed", "bytes_freed", "created_at" } ] }
+  "cleanup_runs": [ { "id", "sessions_closed", "sandboxes_destroyed", "bytes_freed", "created_at" } ],
+  "ai": { ... xem GET /api/admin/ai } }
 ```
 
 ### GET /api/admin/users · PATCH /api/admin/users/{id} `{ "is_active"?: bool, "role"?: "user|admin", "quota"?: { "max_concurrent_sandboxes", "workspace_mb", "messages_per_hour" } }`
 ### GET /api/admin/sessions?status=ACTIVE · POST /api/admin/sessions/{id}/close
 ### GET /api/admin/limits · PUT /api/admin/limits `{ "memory_mb", "cpu", "pids", "workspace_mb", "command_timeout_s", "max_agent_steps", "max_concurrent_sandboxes", "max_upload_mb", "session_ttl_hours" }`
 ### GET /api/admin/audit?limit=100&kind=...
+
+### GET /api/admin/ai
+```
+{ "ai": { "base_url", "model", "max_tokens", "temperature", "json_mode",
+          "configured", "key_present", "key_source",
+          "env_base_url", "env_model", "overridden", "updated_at" } }
+```
+`key_source` là `"database"` hay `"environment"`. Endpoint không bao giờ trả `api_key`, kể cả với admin.
+
+### PUT /api/admin/ai `{ "ai_base_url"?, "ai_model"?, "ai_max_tokens"?, "ai_temperature"?, "ai_json_mode"?, "api_key"? }`
+Gửi trường nào đổi trường nào; các trường còn lại giữ nguyên. Giá trị không hợp lệ trả 400 `bad_ai_value` kèm lý do tiếng Việt:
+- `ai_base_url`: phải là http/https, không userinfo (`user:pass@`), không query/fragment, không chặn các địa chỉ metadata (`169.254.169.254`, `metadata.google.internal`) để chống SSRF.
+- `ai_max_tokens` 256–32000, `ai_temperature` 0–2, `ai_model` không rỗng và ≤160 ký tự.
+- `api_key` chỉ ghi một chiều: gửi chuỗi mới để thay, gửi `""` để xoá và quay lại dùng biến môi trường.
+
+### POST /api/admin/ai/test
+Gửi một completion ngắn tới đúng cấu hình đang lưu (kèm `api_key` nếu có) để kiểm tra kết nối.
+200 → `{ "ok": true, "latency_ms", "reply" }` hoặc `{ "ok": false, "message" }`. Kết quả được ghi audit `admin_ai_tested`, nội dung ghi nhớ không chứa khoá.
 
 ## Quy ước lỗi
 

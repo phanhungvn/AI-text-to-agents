@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 
 import { AppHeader } from "@/components/AppHeader";
 import { RequireAdmin } from "@/components/AuthGuard";
+import { AiTab } from "@/components/admin/Ai";
 import { AuditTab } from "@/components/admin/Audit";
 import { LimitsTab } from "@/components/admin/Limits";
 import { OverviewTab } from "@/components/admin/Overview";
@@ -15,16 +16,18 @@ import {
   IconClock,
   IconList,
   IconSettings,
+  IconSpark,
   IconUsers,
 } from "@/components/Icons";
 
-type TabKey = "overview" | "users" | "sessions" | "limits" | "audit";
+type TabKey = "overview" | "users" | "sessions" | "limits" | "ai" | "audit";
 
 const TABS: Array<{ key: TabKey; label: string; icon: ReactNode }> = [
   { key: "overview", label: "Tổng quan", icon: <IconActivity size={14} /> },
   { key: "users", label: "Người dùng", icon: <IconUsers size={14} /> },
   { key: "sessions", label: "Phiên", icon: <IconClock size={14} /> },
   { key: "limits", label: "Giới hạn", icon: <IconSettings size={14} /> },
+  { key: "ai", label: "AI", icon: <IconSpark size={14} /> },
   { key: "audit", label: "Kiểm toán", icon: <IconList size={14} /> },
 ];
 
@@ -37,7 +40,8 @@ function AdminDashboard() {
         <h1 className="text-xl font-semibold tracking-tight">Bảng quản trị</h1>
         <p className="text-sm text-muted">
           Thống kê và điều khiển nền tảng. Không có quyền truy cập máy chủ, đường dẫn hệ thống hay
-          thông tin bí mật — chỉ số liệu và cấu hình giới hạn.
+          thông tin bí mật — chỉ số liệu, giới hạn và cấu hình kết nối AI (khoá AI không bao giờ được
+          gửi trở lại trình duyệt).
         </p>
       </div>
 
@@ -57,6 +61,7 @@ function AdminDashboard() {
         {tab === "users" ? <UsersTab /> : null}
         {tab === "sessions" ? <SessionsTab /> : null}
         {tab === "limits" ? <LimitsTab /> : null}
+        {tab === "ai" ? <AiTab /> : null}
         {tab === "audit" ? <AuditTab /> : null}
       </div>
     </main>

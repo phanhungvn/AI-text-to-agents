@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 
 from app.config import settings
 from app.db import engine
-from app.models import User, utcnow
+from app.models import AiConfig, User, utcnow
 
 router = APIRouter(tags=["health"])
 
@@ -16,9 +16,12 @@ router = APIRouter(tags=["health"])
 @router.get("/api/health")
 async def health(request: Request) -> dict[str, Any]:
     database = "ok"
+    ai_key_in_db = False
     try:
         async with engine.connect() as conn:
             await conn.execute(select(func.count(User.id)))
+            stored = await conn.scalar(select(AiConfig).where(AiConfig.id == 1))
+            ai_key_in_db = bool(stored and stored.api_key)
     except Exception:  # noqa: BLE001
         database = "error"
 
@@ -45,7 +48,7 @@ async def health(request: Request) -> dict[str, Any]:
         "sandbox_runtime": settings.sandbox_runtime,
         "sandbox_isolation": "strong" if strong_isolation else "restricted",
         "checks": {"database": database, "redis": redis_state, "sandbox_manager": sandbox_state},
-        "ai_configured": bool(settings.ai_api_key),
+        "ai_configured": ai_key_in_db or bool(settings.ai_api_key),
     }
 
 

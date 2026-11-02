@@ -649,8 +649,53 @@ export async function putAdminLimits(limits: Limits): Promise<Limits> {
   return pickObject(body, "limits") as unknown as Limits;
 }
 
-export async function getAdminAudit(params: {
-  limit?: number;
+/** AI provider settings. The API key is write-only — the server never returns it. */
+export interface AdminAi {
+  base_url: string;
+  model: string;
+  max_tokens: number;
+  temperature: number;
+  json_mode: boolean;
+  configured: boolean;
+  key_present: boolean;
+  key_source: string;
+  env_base_url: string;
+  env_model: string;
+  overridden: string[];
+  updated_at: string;
+}
+
+export interface AiPatch {
+  ai_base_url?: string;
+  ai_model?: string;
+  ai_max_tokens?: number;
+  ai_temperature?: number;
+  ai_json_mode?: boolean;
+  api_key?: string;
+}
+
+export interface AiTestResult {
+  ok: boolean;
+  latency_ms?: number;
+  reply?: string;
+  message?: string;
+}
+
+export async function getAdminAi(): Promise<AdminAi> {
+  const body = await request<unknown>("/api/admin/ai");
+  return pickObject(body, "ai") as unknown as AdminAi;
+}
+
+export async function putAdminAi(patch: AiPatch): Promise<AdminAi> {
+  const body = await request<unknown>("/api/admin/ai", { method: "PUT", body: JSON.stringify(patch) });
+  return pickObject(body, "ai") as unknown as AdminAi;
+}
+
+export function testAdminAi(): Promise<AiTestResult> {
+  return request<AiTestResult>("/api/admin/ai/test", { method: "POST", body: JSON.stringify({}) });
+}
+
+export async function getAdminAudit(params: {  limit?: number;
   kind?: string;
 }): Promise<AuditEvent[]> {
   const body = await request<unknown>(`/api/admin/audit${toQuery(params)}`);

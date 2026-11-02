@@ -186,6 +186,8 @@ export function sandboxStateLabel(state: SandboxState | undefined): string {
 // keeps the raw key available for filtering.
 const AUDIT_KIND_LABELS: Record<string, string> = {
   admin_limits_updated: "Cập nhật giới hạn",
+  admin_ai_updated: "Cập nhật cấu hình AI",
+  admin_ai_tested: "Kiểm tra kết nối AI",
   admin_session_closed: "Đóng phiên (quản trị)",
   admin_user_created: "Tạo tài khoản",
   admin_user_updated: "Cập nhật tài khoản",

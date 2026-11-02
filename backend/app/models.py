@@ -148,6 +148,22 @@ class Limits(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class AiConfig(Base):
+    """Single-row AI provider settings, editable from the admin dashboard.
+
+    ``api_key`` stays server-side: no endpoint returns it. Values left null fall
+    back to the environment, so an admin can override one field without erasing the
+    rest of the configuration.
+    """
+
+    __tablename__ = "ai_config"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    values: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    api_key: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class CleanupRun(Base):
     __tablename__ = "cleanup_runs"
 

@@ -5,19 +5,26 @@ The admin surface can only read platform metrics and change platform records.
 """
 from __future__ import annotations
 
+import time
 from typing import Annotated, Any
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
+from app.ai import config as ai_config
+from app.ai.provider import AIError, AIProvider
 from app.config import settings
-from app.models import AuditEvent, ChatSession, CleanupRun, Limits, Message, ToolRun, User, utcnow
+from app.models import AiConfig, AuditEvent, ChatSession, CleanupRun, Limits, Message, ToolRun, User, utcnow
 from app.sandbox.client import SandboxClient, SandboxError
 from app.security import audit
 from app.security.passwords import hash_password
-from app.security.deps import DB, csrf_protect, effective_limits, get_redis, get_sandbox, require_admin
+from app.security.deps import (
+    DB, csrf_protect, effective_limits, get_http, get_redis, get_sandbox, require_admin,
+)
 from app.sessions import lifecycle
+from app.tools.executor import clean_text
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -39,6 +46,17 @@ class LimitsBody(BaseModel):
     max_concurrent_sandboxes: int = Field(default=2, ge=1, le=8)
     max_upload_mb: int = Field(default=25, ge=1, le=200)
     session_ttl_hours: int = Field(default=24, ge=1, le=168)
+
+
+class AiBody(BaseModel):
+    """Each field is optional; omitted fields keep their current value."""
+
+    ai_base_url: str | None = Field(default=None, max_length=500)
+    ai_model: str | None = Field(default=None, max_length=160)
+    ai_max_tokens: int | None = Field(default=None, ge=256, le=32_000)
+    ai_temperature: float | None = Field(default=None, ge=0, le=2)
+    ai_json_mode: bool | None = None
+    api_key: str | None = Field(default=None, max_length=400)
 
 
 class CreateUserBody(BaseModel):
@@ -92,9 +110,10 @@ async def overview(admin: Admin, db: DB, sandbox: Annotated[SandboxClient, Depen
         select(CleanupRun).order_by(CleanupRun.created_at.desc()).limit(10)
     ))
 
+    ai_row, ai_values = await ai_config.load(db)
+
     return {
-        "users_total": users_total,
-        "sessions_active": sessions_active,
+        "users_total": users_total,        "sessions_active": sessions_active,
         "sessions_expired": sessions_expired,
         "sandboxes_running": capacity.get("running", 0),
         "messages_today": messages_today,
@@ -127,8 +146,7 @@ async def overview(admin: Admin, db: DB, sandbox: Annotated[SandboxClient, Depen
                           "bytes_freed": c.bytes_freed, "error": c.error,
                           "created_at": c.created_at.isoformat()} for c in cleanups],
         "limits": await effective_limits(db),
-        "ai": {"configured": bool(settings.ai_base_url and settings.ai_api_key),
-               "model": settings.ai_model, "base_url_host": _host(settings.ai_base_url)},
+        "ai": ai_config.public(ai_row, ai_values),
     }
 
 
@@ -256,6 +274,76 @@ async def put_limits(body: LimitsBody, request: Request, admin: Admin, db: DB,
     await audit.record(db, "admin_limits_updated", user_id=admin.id, ip=audit.client_ip(request),
                        detail=values)
     return {"ok": True, "limits": values}
+
+
+@router.get("/ai")
+async def get_ai(admin: Admin, db: DB) -> dict[str, Any]:
+    row, values = await ai_config.load(db)
+    return {"ai": ai_config.public(row, values)}
+
+
+@router.put("/ai")
+async def put_ai(body: AiBody, request: Request, admin: Admin, db: DB,
+                 user: Annotated[User, Depends(csrf_protect)]) -> dict[str, Any]:
+    """Admin-tunable AI settings. The API key is write-only: it is never returned."""
+    row = await db.get(AiConfig, 1)
+    if row is None:
+        row = AiConfig(id=1, values={})
+        db.add(row)
+    stored = dict(row.values) if isinstance(row.values, dict) else {}
+    changed: list[str] = []
+    for key in ai_config.AI_KEYS:
+        value = getattr(body, key)
+        if value is None:
+            continue
+        try:
+            stored[key] = ai_config.coerce(key, value)
+        except (ai_config.ConfigError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail={"code": "bad_ai_value",
+                                                        "message": str(exc)}) from exc
+        changed.append(key)
+    if body.api_key is not None:
+        key_value = body.api_key.strip()
+        if len(key_value) > 400:
+            raise HTTPException(status_code=400, detail={"code": "bad_ai_value",
+                                                        "message": "API key quá dài."})
+        row.api_key = key_value
+        changed.append("api_key" if key_value else "api_key_cleared")
+    row.values = stored
+    row.updated_at = utcnow()
+    await db.commit()
+    await audit.record(db, "admin_ai_updated", user_id=admin.id, ip=audit.client_ip(request),
+                       detail={"fields": sorted(changed),
+                               "base_url_host": _host(stored.get("ai_base_url", "")),
+                               "model": stored.get("ai_model", "")})
+    values = dict(await ai_config.effective(db))
+    fresh = await db.get(AiConfig, 1)
+    return {"ok": True, "ai": ai_config.public(fresh, values)}
+
+
+@router.post("/ai/test")
+async def test_ai(request: Request, admin: Admin, db: DB,
+                  client: Annotated[httpx.AsyncClient, Depends(get_http)],
+                  user: Annotated[User, Depends(csrf_protect)]) -> dict[str, Any]:
+    """One tiny completion against the stored settings, so a bad edit shows up here
+    instead of in the middle of a user's turn."""
+    values = await ai_config.effective(db)
+    if not values["ai_base_url"] or not values["ai_api_key"]:
+        return {"ok": False, "message": "Chưa cấu hình đường dẫn AI hoặc API key."}
+    values["ai_max_tokens"] = 16
+    provider = AIProvider(client, values)
+    started = time.monotonic()
+    try:
+        reply = await provider.complete([{"role": "user", "content": "Trả lời đúng một từ: OK"}])
+    except AIError as exc:
+        await audit.record(db, "admin_ai_tested", user_id=admin.id, ip=audit.client_ip(request),
+                           detail={"ok": False, "model": values["ai_model"],
+                                   "error": str(exc)[:200]})
+        return {"ok": False, "message": str(exc)[:300]}
+    latency = int((time.monotonic() - started) * 1000)
+    await audit.record(db, "admin_ai_tested", user_id=admin.id, ip=audit.client_ip(request),
+                       detail={"ok": True, "model": values["ai_model"], "latency_ms": latency})
+    return {"ok": True, "latency_ms": latency, "reply": clean_text(reply, 120)}
 
 
 @router.get("/audit")

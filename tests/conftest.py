@@ -221,6 +221,17 @@ async def make_user(admin: Studio):
     finally:
         for studio in created:
             await studio.close()
+        # Throwaway accounts would otherwise pile up in the production database after
+        # every run; their sessions and messages go with them by FK cascade.
+        from app.db import SessionLocal
+        from app.models import User
+
+        async with SessionLocal() as db:
+            for studio in created:
+                row = await db.get(User, studio.id)
+                if row is not None:
+                    await db.delete(row)
+            await db.commit()
 
 
 @pytest.fixture

@@ -324,3 +324,88 @@ async def test_ai_connectivity_end_to_end(admin):
         assert not any(e["type"] == "error" for e in events), events
     finally:
         await admin.delete_session(session["id"])
+
+
+async def _snapshot_ai_row() -> tuple[dict[str, object], str, object]:
+    from app.db import SessionLocal
+    from app.models import AiConfig
+
+    async with SessionLocal() as session:
+        row = await session.get(AiConfig, 1)
+        if row is None:
+            return {}, "", None
+        return dict(row.values or {}), row.api_key or "", row.updated_at
+
+
+async def _restore_ai_row(snapshot: tuple[dict[str, object], str, object]) -> None:
+    from app.db import SessionLocal
+    from app.models import AiConfig, utcnow
+
+    values, api_key, updated_at = snapshot
+    async with SessionLocal() as session:
+        row = await session.get(AiConfig, 1)
+        if row is None:
+            row = AiConfig(id=1)
+            session.add(row)
+        row.values = values
+        row.api_key = api_key
+        row.updated_at = updated_at if updated_at is not None else utcnow()
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_admin_ai_config_is_masked_and_admin_only(admin, make_user):
+    """The dashboard can retune the AI provider, but the key never travels back."""
+    snapshot = await _snapshot_ai_row()
+    response = await admin.client.get(f"{BASE_URL}/api/admin/ai", headers=admin.headers())
+    assert response.status_code == 200, response.text
+    ai = response.json()["ai"]
+    assert {"base_url", "model", "max_tokens", "temperature", "json_mode"} <= set(ai), ai
+    assert "api_key" not in response.text
+    if settings.ai_api_key:
+        assert settings.ai_api_key not in response.text, "khoá AI bị rò qua API admin"
+        assert ai["key_present"] is True
+
+    rejected = await admin.client.put(f"{BASE_URL}/api/admin/ai",
+                                      json={"ai_base_url": "https://169.254.169.254/latest"},
+                                      headers=admin.headers())
+    assert rejected.status_code == 400, rejected.text
+    assert rejected.json()["error"]["code"] == "bad_ai_value", rejected.text
+
+    before = dict(ai)
+    saved = await admin.client.put(f"{BASE_URL}/api/admin/ai",
+                                   json={"ai_model": before["model"], "ai_max_tokens": 4096},
+                                   headers=admin.headers())
+    assert saved.status_code == 200, saved.text
+    try:
+        assert saved.json()["ai"]["max_tokens"] == 4096
+        assert "ai_max_tokens" in saved.json()["ai"]["overridden"]
+        if settings.ai_api_key:
+            assert settings.ai_api_key not in saved.text
+
+        probe = await admin.client.post(f"{BASE_URL}/api/admin/ai/test", json={},
+                                        headers=admin.headers())
+        assert probe.status_code == 200, probe.text
+        assert isinstance(probe.json()["ok"], bool), probe.text
+        assert "api_key" not in probe.text
+    finally:
+        # Khôi phục nguyên bản ghi qua ORM chứ không qua PUT: PUT luôn ghi cả năm trường
+        # thành lớp ghi đè, còn hàng loạt cấu hình môi trường thì bản ghi phải trống.
+        await _restore_ai_row(snapshot)
+
+    after = await admin.client.get(f"{BASE_URL}/api/admin/ai", headers=admin.headers())
+    assert after.status_code == 200, after.text
+    assert after.json()["ai"]["max_tokens"] == before["max_tokens"]
+    assert after.json()["ai"]["overridden"] == before["overridden"]
+
+    stranger = await make_user()
+    for method in ("get", "put"):
+        denied = await getattr(stranger.client, method)(
+            f"{BASE_URL}/api/admin/ai",
+            headers=stranger.headers(),
+            **({} if method == "get" else {"json": {"ai_model": "x"}}),
+        )
+        assert denied.status_code in (401, 403), (method, denied.status_code, denied.text)
+    tested = await stranger.client.post(f"{BASE_URL}/api/admin/ai/test", json={},
+                                        headers=stranger.headers())
+    assert tested.status_code in (401, 403), tested.text

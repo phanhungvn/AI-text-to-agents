@@ -26,6 +26,10 @@ def get_sandbox(request: Request) -> SandboxClient:
     return request.app.state.sandbox
 
 
+def get_http(request: Request) -> httpx.AsyncClient:
+    return request.app.state.http
+
+
 def principal_from_request(request: Request) -> Principal | None:
     token = request.cookies.get("studio_session", "")
     if not token:

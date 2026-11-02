@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 
 from app.agents.orchestrator import Orchestrator, StopRequested
+from app.ai import config as ai_config
 from app.ai.provider import AIError, AIProvider
 from app.config import settings
 from app.db import SessionLocal
@@ -98,12 +99,7 @@ async def stream_message(
                        ip=audit.client_ip(request), detail={"chars": len(body.content)})
 
     history = await _history(db, session.id, exclude_id=user_message.id)
-    provider = AIProvider(request.app.state.http, {
-        "ai_base_url": settings.ai_base_url, "ai_api_key": settings.ai_api_key,
-        "ai_model": settings.ai_model, "ai_timeout": settings.ai_timeout,
-        "ai_max_tokens": settings.ai_max_tokens, "ai_temperature": settings.ai_temperature,
-        "ai_json_mode": bool(getattr(settings, "ai_json_mode", False)),
-    })
+    provider = AIProvider(request.app.state.http, await ai_config.effective(db))
     executor = ToolExecutor(sandbox, limits)
     agent = Orchestrator(provider, executor, request.app.state.policy, limits, redis)
     run_id = new_id()

@@ -31,6 +31,13 @@ không sửa `.env` thì container vẫn chạy số cũ; kiểm tra bằng:
 docker compose exec -T backend python3 -c "from app.config import settings; print(settings.ai_max_tokens)"
 ```
 
+Cấu hình AI có hai tầng: biến môi trường trong `.env` là mặc định, bảng `ai_config`
+một dòng trong PostgreSQL là lớp ghi đè mà admin chỉnh từ dashboard. Dòng đó trống thì
+hệ thống dùng `.env`; trường nào đã lưu sẽ thắng và dashboard đánh dấu "đang ghi đè môi
+trường". `AI_API_KEY` lưu trong DB ở dạng thường (chưa mã hoá vì dự án không có thư viện
+mã hoá) — nó không bao giờ được API trả về, nhưng **sẽ xuất hiện trong `pg_dump`**, nên
+file backup DB coi như chứa khoá.
+
 ## Cấu trúc
 
 | Service | Vai trò | Cổng |
