@@ -23,4 +23,4 @@ USER 10001:10001
 EXPOSE 8000
 
 # --no-server-header hides the stack; --no-access-log keeps signed download URLs out of logs.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-server-header", "--no-access-log"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-server-header", "--no-access-log", "--log-level", "warning"]

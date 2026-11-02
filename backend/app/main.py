@@ -57,6 +57,9 @@ async def lifespan(app: FastAPI):
     app.state.policy = PolicyEngine(execution_allowed=not settings.require_strong_runtime)
 
     await bootstrap(app.state)
+    log.info("Backend đã khởi động — runtime cách ly=%s, model=%s, AI %s",
+             settings.sandbox_runtime, settings.ai_model or "(trống)",
+             "đã cấu hình" if settings.ai_base_url and settings.ai_api_key else "CHƯA cấu hình")
     monitor = asyncio.create_task(_isolation_monitor(app))
     try:
         yield

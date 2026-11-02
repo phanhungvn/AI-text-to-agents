@@ -20,4 +20,4 @@ USER 2000:2000
 
 EXPOSE 9000
 
-CMD ["uvicorn", "manager:app", "--host", "0.0.0.0", "--port", "9000", "--no-access-log", "--no-server-header"]
+CMD ["uvicorn", "manager:app", "--host", "0.0.0.0", "--port", "9000", "--no-access-log", "--no-server-header", "--log-level", "warning"]
