@@ -1,0 +1,188 @@
+name: agentstudio
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  read_only: true
+  tmpfs:
+    - /tmp:size=256m,mode=1777
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [studio]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --save
+      - "60"
+      - "1"
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 192mb
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [studio]
+
+  # One-shot schema migration; the API only starts once it succeeds.
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: agentstudio-backend:1.0.0
+    <<: *hardening
+    restart: "no"
+    env_file: .env
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [studio]
+
+  backend:
+    image: agentstudio-backend:1.0.0
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    <<: *hardening
+    env_file: .env
+    # The AI provider runs on the host; sandboxes stay offline and never see it.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      sandbox-manager:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+    networks: [studio]
+
+  worker:
+    image: agentstudio-backend:1.0.0
+    <<: *hardening
+    env_file: .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["python", "/srv/workers/cleanup_worker.py"]
+    depends_on:
+      backend:
+        condition: service_started
+    networks: [studio]
+
+  # Trusted runtime gatekeeper. This is the only service that can create sandboxes.
+  # It owns the socket, so it is already host-equivalent; on top of that it runs with a
+  # read-only rootfs and only the three capabilities needed to hand each session its own
+  # 0700 workspace (chown) and erase that workspace when the session dies.
+  sandbox-manager:
+    build:
+      context: ./sandbox-manager
+    restart: unless-stopped
+    env_file: .env
+    user: "0:0"
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${WORKSPACES_ROOT:-/var/lib/agentstudio/workspaces}:${WORKSPACES_ROOT:-/var/lib/agentstudio/workspaces}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks: [studio]
+
+  web:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${PUBLIC_BIND:-0.0.0.0}:${PUBLIC_PORT:-8392}:3000"
+    depends_on:
+      - backend
+    networks: [studio]
+
+  # Manual test harness: docker compose run --rm tests. Not part of the running stack.
+  # It is given no docker socket, a read-only rootfs and a read-only view of the
+  # workspace tree; root is only needed to read the per-session 0700 directories.
+  tests:
+    image: agentstudio-tests:1.0.0
+    build:
+      context: .
+      dockerfile: tests/Dockerfile
+    profiles: ["test"]
+    restart: "no"
+    env_file: .env
+    environment:
+      HOME: /tmp
+      TEST_BASE_URL: http://backend:8000
+      TEST_PUBLIC_URL: http://web:3000
+      WORKSPACES_ROOT: ${WORKSPACES_ROOT:-/var/lib/agentstudio/workspaces}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    volumes:
+      - ./tests:/srv/tests:ro
+      - ${WORKSPACES_ROOT:-/var/lib/agentstudio/workspaces}:${WORKSPACES_ROOT:-/var/lib/agentstudio/workspaces}:ro
+    working_dir: /srv/tests
+    command: ["python", "-m", "pytest", "-c", "pytest.ini", "-p", "no:cacheprovider"]
+    depends_on:
+      - backend
+      - sandbox-manager
+    networks: [studio]
+
+networks:
+  studio:
+    driver: bridge
+    internal: false
+
+volumes:
+  pgdata:
+  redisdata:
