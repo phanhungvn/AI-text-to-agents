@@ -26,7 +26,10 @@ class Settings(BaseSettings):
     ai_api_key: str = ""
     ai_model: str = "gpt-4o-mini"
     ai_timeout: float = 120.0
-    ai_max_tokens: int = 2048
+    # A tool call carries its own payload (a 3-paragraph Vietnamese document, say).
+    # Vietnamese runs ~2-3 tokens per word, so 2048 cuts the JSON mid-string and the
+    # call fails to parse.
+    ai_max_tokens: int = 8000
     ai_temperature: float = 0.2
     ai_json_mode: bool = False
 
