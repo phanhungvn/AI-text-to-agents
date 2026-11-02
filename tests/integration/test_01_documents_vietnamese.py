@@ -118,5 +118,27 @@ async def test_agent_produces_word_and_pdf(admin):
         assert {"docx", "pdf"} <= suffixes, suffixes
         denied = [e for e in events if e["type"] == "tool_result" and e["status"] == "denied"]
         assert not denied, denied
+
+        # What the browser needs after a reload, not just during the stream: the sandbox
+        # has to be recorded on the session row (a missing sandbox_id makes every download
+        # link 404) and the stored artifacts must keep the object shape the chips read.
+        detail = await admin.client.get(f"{BASE_URL}/api/sessions/{session['id']}",
+                                         headers=admin.headers())
+        assert detail.status_code == 200, detail.text[:300]
+        body = detail.json()
+        assert body["session"]["sandbox_state"] == "running", body["session"]
+        stored = [artifact for message in body["messages"] if message.get("meta")
+                  for artifact in (message["meta"].get("artifacts") or [])]
+        assert stored, detail.text[:300]
+        assert all(isinstance(artifact, dict) and artifact.get("rel_path")
+                   for artifact in stored), stored
+
+        path = final["artifacts"][0]["rel_path"]
+        token = await admin.client.get(f"{BASE_URL}/api/sessions/{session['id']}/download-token",
+                                       params={"path": path}, headers=admin.headers())
+        assert token.status_code == 200, token.text[:300]
+        raw = await admin.client.get(f"{BASE_URL}{token.json()['url']}")
+        assert raw.status_code == 200, (raw.status_code, raw.text[:300])
+        assert len(raw.content) > 1_000, (path, len(raw.content))
     finally:
         await admin.delete_session(session["id"])

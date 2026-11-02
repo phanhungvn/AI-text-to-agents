@@ -23,6 +23,21 @@ export interface ToolItem {
 
 export type ToolItemStatus = ToolStatus | "running";
 
+/**
+ * Download chips need `rel_path`, `size` and `mime`. Messages written before the API
+ * stored that shape only carry the path, so read both: an undefined `rel_path` reaches
+ * `split("/")` and the chip silently stops downloading.
+ */
+export function artifactsOf(value: unknown): Artifact[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((entry) => (typeof entry === "string" ? { rel_path: entry } : entry))
+    .filter(
+      (entry): entry is Artifact =>
+        !!entry && typeof entry.rel_path === "string" && entry.rel_path.length > 0,
+    );
+}
+
 export function toolItemFromPersisted(call: PersistedToolCall, index: number): ToolItem {
   return {
     call_id: call.call_id ?? `history-${index}`,
@@ -34,7 +49,7 @@ export function toolItemFromPersisted(call: PersistedToolCall, index: number): T
     stdout: call.stdout,
     stderr: call.stderr,
     duration_ms: call.duration_ms,
-    artifacts: call.artifacts,
+    artifacts: artifactsOf(call.artifacts),
     policy: call.policy,
   };
 }

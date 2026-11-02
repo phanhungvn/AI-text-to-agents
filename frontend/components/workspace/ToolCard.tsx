@@ -3,7 +3,6 @@
 import { useId, useState, type ReactElement } from "react";
 
 import { IconAlert, IconChevron, IconCheck, IconClose, IconTerminal } from "@/components/Icons";
-import { ArtifactList } from "@/components/workspace/ArtifactList";
 import { Badge, type Tone } from "@/components/ui/Badge";
 import { formatDuration, prettyJson, toolStatusLabel, truncate } from "@/lib/format";
 import type { ToolItem, ToolItemStatus } from "@/lib/workspace-types";
@@ -41,7 +40,7 @@ function OutputPane({ label, text, tone }: { label: string; text: string; tone: 
   );
 }
 
-export function ToolCard({ tool, sessionId }: { tool: ToolItem; sessionId: string }) {
+export function ToolCard({ tool }: { tool: ToolItem }) {
   const [showArgs, setShowArgs] = useState(false);
   const argsId = useId();
   const denied = tool.status === "denied";
@@ -146,10 +145,6 @@ export function ToolCard({ tool, sessionId }: { tool: ToolItem; sessionId: strin
             Chính sách: {tool.policy.decision === "allow" ? "cho phép" : "từ chối"} —{" "}
             {tool.policy.reason}
           </p>
-        ) : null}
-
-        {tool.artifacts && tool.artifacts.length > 0 ? (
-          <ArtifactList artifacts={tool.artifacts} sessionId={sessionId} />
         ) : null}
       </div>
     </article>

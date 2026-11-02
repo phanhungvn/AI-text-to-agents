@@ -119,8 +119,13 @@ async def stream_message(
         async def emit(event: str, data: dict[str, Any]) -> None:
             payload = dict(data)
             if event == "final":
-                artifacts = [item.get("rel_path") for item in payload.get("artifacts", [])
-                             if isinstance(item, dict)]
+                # History reloads meta.artifacts straight back into the download chips, so
+                # the stored row has to carry the same shape the live stream sent. A bare
+                # path string there renders an empty chip and breaks the download.
+                artifacts = [{"rel_path": str(item.get("rel_path", "")),
+                              "size": int(item.get("size") or 0),
+                              "mime": str(item.get("mime", ""))}
+                             for item in payload.get("artifacts", []) if isinstance(item, dict)]
                 stored = Message(id=new_id(), session_id=session_id_value, role="assistant",
                                  content=payload.get("text", ""),
                                  meta={"kind": "final", "artifacts": artifacts,

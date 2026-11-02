@@ -8,7 +8,7 @@ import { Markdown } from "@/components/Markdown";
 import { ToolCard } from "@/components/workspace/ToolCard";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { formatDateTime } from "@/lib/format";
-import { toolItemFromPersisted, type ThreadItem } from "@/lib/workspace-types";
+import { artifactsOf, toolItemFromPersisted, type ThreadItem } from "@/lib/workspace-types";
 import { cn } from "@/lib/utils";
 
 function Bubble({
@@ -109,6 +109,7 @@ export function MessageThread({
         switch (item.kind) {
           case "message": {
             const meta = item.message.meta;
+            const artifacts = artifactsOf(meta?.artifacts);
             const tools = meta?.tool_calls?.length
               ? meta.tool_calls.map(toolItemFromPersisted)
               : null;
@@ -123,10 +124,10 @@ export function MessageThread({
                   ) : (
                     <Markdown content={item.message.content} />
                   )}
-                  {meta?.artifacts && meta.artifacts.length > 0 ? (
+                  {artifacts.length > 0 ? (
                     <ArtifactList
                       className="mt-3"
-                      artifacts={meta.artifacts}
+                      artifacts={artifacts}
                       sessionId={sessionId}
                       compact
                     />
@@ -134,14 +135,14 @@ export function MessageThread({
                 </Bubble>
                 {tools
                   ? tools.map((tool) => (
-                      <ToolCard key={tool.call_id} tool={tool} sessionId={sessionId} />
+                      <ToolCard key={tool.call_id} tool={tool} />
                     ))
                   : null}
               </div>
             );
           }
           case "tool":
-            return <ToolCard key={item.id} tool={item.tool} sessionId={sessionId} />;
+            return <ToolCard key={item.id} tool={item.tool} />;
           case "status":
             return <StatusLine key={item.id} text={item.text} />;
           case "error":

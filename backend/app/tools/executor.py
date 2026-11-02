@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Artifact, ChatSession, ToolRun, new_id, utcnow
@@ -61,7 +61,8 @@ class ToolExecutor:
         The per-account sandbox quota is enforced here rather than in the agent loop so
         that an upload into a second session is held to the same limit as a chat turn.
         """
-        if session.sandbox_id != session.id:
+        newly_held = session.sandbox_id != session.id
+        if newly_held:
             cap = int(self._limits.get("max_concurrent_sandboxes", 2))
             held = int(await db.scalar(
                 select(func.count(ChatSession.id)).where(
@@ -77,6 +78,13 @@ class ToolExecutor:
                     status=503, code="no_capacity")
             session.sandbox_id = session.id
         await self._sandbox.ensure(session.id, session.sandbox_uid, self._limits)
+        if newly_held:
+            # A chat turn runs on its own AsyncSession while `session` came from the
+            # request that started it, so the instance is detached there and mutating
+            # it never reaches this session's flush. Writing the column directly is what
+            # keeps the container, the quota count and the download links in sync.
+            await db.execute(update(ChatSession).where(ChatSession.id == session.id)
+                             .values(sandbox_id=session.id))
         await db.commit()
 
     async def describe(self, session: ChatSession, paths: list[str]) -> list[dict[str, Any]]:
