@@ -77,6 +77,25 @@ def rel(path: Path) -> str:
     return str(path.resolve().relative_to(ROOT.resolve()))
 
 
+def output_path(args: dict[str, Any], field: str = "output") -> Path:
+    """Join the directory field with 'filename'.
+
+    ``output`` is a directory, but the model frequently writes the whole destination
+    there ("output": "outputs/bao-cao.docx"), which would create a directory named like
+    a file. When the two agree on a file extension, the explicit path wins.
+    """
+    raw = str(args.get(field) or "").strip()
+    name = str(args.get("filename") or "").strip()
+    if not raw:
+        raw = f"outputs/{name}" if name else "outputs"
+    target = resolve(raw)
+    if not name or target.name == name:
+        return target
+    if target.suffix.lower() == Path(name).suffix.lower():
+        return target
+    return resolve(f"{rel(target)}/{name}")
+
+
 def ensure_quota(extra_bytes: int = 0) -> None:
     used = sum(f.stat().st_size for f in ROOT.rglob("*") if f.is_file() and not f.is_symlink())
     if used + extra_bytes > QUOTA_BYTES:
@@ -118,7 +137,7 @@ def create_word(args: dict[str, Any]) -> dict[str, Any]:
     from docx import Document
     from docx.shared import Pt
 
-    target = _unique_docx(resolve(f"{args.get('output') or 'outputs'}/{args['filename']}"))
+    target = _unique_docx(output_path(args))
     if target.suffix.lower() != ".docx":
         target = target.with_suffix(".docx")
     doc = Document()
@@ -191,7 +210,7 @@ def create_pdf(args: dict[str, Any]) -> dict[str, Any]:
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
-    target = _unique_docx(resolve(f"{args.get('output') or 'outputs'}/{args['filename']}"))
+    target = _unique_docx(output_path(args))
     if target.suffix.lower() != ".pdf":
         target = target.with_suffix(".pdf")
     ensure_quota(64 * 1024)
@@ -266,7 +285,7 @@ def convert_word_to_pdf(args: dict[str, Any]) -> dict[str, Any]:
 def create_excel(args: dict[str, Any]) -> dict[str, Any]:
     from openpyxl import Workbook
 
-    target = _unique_docx(resolve(f"{args.get('output') or 'outputs'}/{args['filename']}"))
+    target = _unique_docx(output_path(args))
     if target.suffix.lower() != ".xlsx":
         target = target.with_suffix(".xlsx")
     book = Workbook()
@@ -319,7 +338,7 @@ def create_powerpoint(args: dict[str, Any]) -> dict[str, Any]:
     from pptx import Presentation
     from pptx.util import Inches
 
-    target = _unique_docx(resolve(f"{args.get('output') or 'outputs'}/{args['filename']}"))
+    target = _unique_docx(output_path(args))
     if target.suffix.lower() != ".pptx":
         target = target.with_suffix(".pptx")
     prs = Presentation()

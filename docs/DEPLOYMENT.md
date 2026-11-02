@@ -23,6 +23,14 @@ docker compose --profile test run --rm --no-deps tests \
 Sửa `.env` (khoá bí mật, AI provider) rồi `docker compose up -d`.
 `ADMIN_PASSWORD` bị bỏ qua sau lần khởi tạo đầu tiên — đổi mật khẩu qua dashboard admin.
 
+Mỗi service dùng `env_file: .env` chứ không phải `${VAR:-default}`, nên giá trị đặt trong
+`.env` luôn thắng mã nguồn. Đổi mặc định trong `app/config.py` (ví dụ `AI_MAX_TOKENS`) mà
+không sửa `.env` thì container vẫn chạy số cũ; kiểm tra bằng:
+
+```bash
+docker compose exec -T backend python3 -c "from app.config import settings; print(settings.ai_max_tokens)"
+```
+
 ## Cấu trúc
 
 | Service | Vai trò | Cổng |
