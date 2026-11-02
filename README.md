@@ -269,6 +269,11 @@ Toàn bộ trong `.env.example`; **không commit `.env`**. Điểm đáng chú �
    "Máy chủ hết suất sandbox" kèm thông báo rõ ràng, không xếp hàng ngầm, không swap ngầm.
 6. **Nhật ký kiểm toán là dữ liệu nhạy cảm** (email, IP, tên file). Worker cắt bản ghi cũ sau
    30 ngày; nếu phải tuân thủ quy định, hãy tự soát chu kỳ lưu trữ.
+7. **Nút "Thử model AI" có trần 25 giây** (`ai_config.PROBE_DEADLINE_S`). Nhà cung cấp AI thử lại
+   ba lần với `AI_TIMEOUT` 120 giây, nên một tên model sai từng giữ request mở 71 giây và làm hai
+   test admin ReadTimeout ở ngưỡng 60 giây của client. Sau khi thêm trần, đúng hai test đó
+   (`test_10`, `test_11`) đi qua toàn bộ — bằng chứng là chúng trả lời kịp, chưa phải bằng chứng
+   gateway trả `ok=false` cho model không tồn tại.
 
 ---
 
